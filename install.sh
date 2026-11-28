@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# PiTty — installer
+# PiTty installer
 #
 #   curl -fsSL https://raw.githubusercontent.com/mimmocrazy/PiTty/main/install.sh | bash
 #
@@ -58,7 +58,7 @@ check_dep() {
 }
 
 echo
-printf "${C_GREEN}:: PiTty${NC} ${C_DIM}— installer${NC}\n"
+printf "${C_GREEN}:: PiTty${NC} ${C_DIM}installer${NC}\n"
 echo
 
 check_dep git
@@ -82,7 +82,32 @@ fi
 chmod +x "$INSTALL_DIR/commands.py"
 
 # ------------------------------------------------------------------------------
-# 3. Entrypoint sul PATH
+# 3. Lingua dei playbook
+# ------------------------------------------------------------------------------
+LANG_CONFIG_DIR="$HOME/.config/pitty"
+LANG_CONFIG_FILE="$LANG_CONFIG_DIR/lang"
+mkdir -p "$LANG_CONFIG_DIR"
+
+if [ -n "${PITTY_LANG:-}" ]; then
+    echo "$PITTY_LANG" > "$LANG_CONFIG_FILE"
+elif [ ! -f "$LANG_CONFIG_FILE" ]; then
+    echo
+    printf "${C_CYAN}?${NC} Choose a language for the playbooks:\n"
+    printf "    ${C_DIM}[1]${NC} English\n"
+    printf "    ${C_DIM}[2]${NC} Italiano\n"
+    lang_choice=""
+    if [ -r /dev/tty ]; then
+        read -r -p "  > " lang_choice < /dev/tty 2>/dev/null || lang_choice=""
+    fi
+    case "$lang_choice" in
+        1|[eE]*) echo en > "$LANG_CONFIG_FILE" ;;
+        *)       echo it > "$LANG_CONFIG_FILE" ;;
+    esac
+    ok "Language set to $(cat "$LANG_CONFIG_FILE") (edit $LANG_CONFIG_FILE anytime, or set PITTY_LANG=en|it)"
+fi
+
+# ------------------------------------------------------------------------------
+# 4. Entrypoint sul PATH
 # ------------------------------------------------------------------------------
 mkdir -p "$BIN_DIR"
 ln -sf "$INSTALL_DIR/commands.py" "$BIN_DIR/$BIN_NAME"
@@ -95,6 +120,6 @@ if ! echo ":$PATH:" | grep -q ":$BIN_DIR:"; then
     echo
 fi
 
-ok "Installazione completata — lancia: ${C_CYAN}$BIN_NAME${NC}"
+ok "Installazione completata, lancia: ${C_CYAN}$BIN_NAME${NC}"
 printf "  ${C_DIM}Per aggiornare in futuro: rilancia questo stesso comando di installazione.${NC}\n"
 echo

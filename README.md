@@ -1,41 +1,80 @@
-# 🟢 PiTty
+# PiTty
 
-**Pretty TTY** — a fast, fullscreen, fuzzy-searchable command cheatsheet for pentesters, built on
-[`fzf`](https://github.com/junegunn/fzf) and two deeply-detailed Markdown playbooks (Linux and
+Penetration Testing + TTY: a fast, fuzzy-searchable command reference for penetration testing,
+built on [`fzf`](https://github.com/junegunn/fzf) over two Markdown playbooks (Linux and
 Windows/Active Directory).
 
-Stop grepping through old notes mid-engagement. Type a few letters — `sqlmap`, `bloodyAD`,
-`dacledit`, `SeBackup`, `kerberoast` — get the exact command, a one-line explanation of *why* it
-matters, and copy it to your clipboard in one keystroke.
+<!-- TODO: add a real terminal screenshot or asciinema recording here, e.g. docs/screenshot.png -->
 
-```
-  ❯ sqlmap
-  ┌────────────────────────────────────────────────────────────────────────────────┐
-  │ [Web-Exploit]  sqlmap — Automazione... · Shell SQL + os-shell                   │
-  │ [Web-Exploit]  sqlmap — Automazione... · Dump mirato / tutto il DB             │
-  │ [Web-Exploit]  sqlmap — Automazione... · Bypass WAF con tamper                 │
-  └────────────────────────────────────────────────────────────────────────────────┘
-  ╭─ 💻 Comando ─────────────────────────────────────────────────────────────────╮
-  │  sqlmap -r req.txt --batch --os-shell                                        │
-  ╰────────────────────────────────────────────────────────────────────────────────╯
-  📖 Nota  `--os-shell` carica una webshell e dà RCE sul server: il salto da
-           SQLi a shell di sistema
-  ❯ ENTER copia · Ctrl-E editor · Ctrl-S switch OS · ESC esci
-```
+## Table of contents
+
+- [Why](#why)
+- [Features](#features)
+- [Command coverage](#command-coverage)
+- [Install](#install)
+- [Usage](#usage)
+- [Extending it](#extending-it)
+- [Disclaimer](#disclaimer)
+- [License](#license)
 
 ## Why
 
-Every pentest cheatsheet eventually becomes an unsearchable wall of Markdown. PiTty keeps the
-Markdown (so it's still readable, editable, versionable, and Obsidian-friendly) but puts a real
-search engine and a premium terminal UI in front of it:
+Pentest cheatsheets tend to end up as long Markdown files you grep through under time pressure.
+PiTty keeps the Markdown (readable, editable, versionable) but puts a fuzzy search index and a
+terminal UI in front of it, so a half-remembered tool name resolves straight to the exact
+command, with a short explanation of when it applies.
 
-- **474 commands** across Linux and Windows/AD, organized by attack phase.
-- **Fuzzy search over the whole command**, not just the heading — searching `nxc` or `dacledit`
-  actually finds something.
-- **Every command has a one-line "why"**, not just a title — so you remember *when* to reach for
-  it six months later.
-- **Instant, adaptive preview** — the box always fits your terminal width, however you resize it.
-- **Zero network calls, zero telemetry.** It's a `fzf` wrapper over local Markdown files.
+## Features
+
+- Fuzzy search across category, title and the full command text (searching `nxc`, `dacledit` or
+  `sqlmap` finds the matching entries directly).
+- Every command carries a one-line explanation of what it does and when to reach for it, not
+  just a heading.
+- Preview pane that adapts to the current terminal width.
+- Copy the selected command to the clipboard on Enter.
+- Open the source Markdown at the exact line with Ctrl-E.
+- Switch between the Linux and Windows/AD playbook with Ctrl-S.
+- No network calls, no telemetry: it is a local `fzf` wrapper over Markdown files on disk.
+
+## Command coverage
+
+Two playbooks, written in Italian (tool names and command syntax stay in English, since that is
+how you would actually type them), organized by attack phase.
+
+**Linux**, in order:
+
+1. Initial setup and workspace organization
+2. Network reconnaissance and nmap pipelines
+3. Service triage across common ports
+4. Web recon and content discovery
+5. Reverse shells, PTY stabilization and persistence
+6. File transfer between attacker and target
+7. Internal reconnaissance and lateral movement
+8. Privilege escalation across multiple levels
+9. Pivoting and port forwarding
+10. Password cracking and post-exploitation loot
+11. Web exploitation (injection, SSRF, XSS, file inclusion, deserialization and related classes)
+12. Extended service enumeration and brute force
+13. Extended privilege escalation (kernel, containers, credential hunting)
+
+**Windows / Active Directory**, in order:
+
+1. Initial setup and workspace organization
+2. Network reconnaissance and nmap pipelines
+3. Service triage across common Windows ports
+4. Initial access and foothold, standalone and domain
+5. Shell access, remote interaction and Pass-the-Hash
+6. File transfer between attacker and target
+7. Internal enumeration and credential hunting
+8. Local privilege escalation across multiple levels
+9. Active Directory domain escalation and domain dominance
+10. Pivoting and port forwarding
+11. Flags, persistence and reporting
+12. ACL abuse, mapped from BloodHound edges to the matching tool command
+13. Extended privilege escalation via backup/restore privileges and credential hunting
+
+Every multi-step block is split into its own searchable entry with its own explanation; see a
+command's heading comment (`# 1. ...`) and caption (`#> ...`) in the Markdown source.
 
 ## Install
 
@@ -43,9 +82,11 @@ search engine and a premium terminal UI in front of it:
 curl -fsSL https://raw.githubusercontent.com/mimmocrazy/PiTty/main/install.sh | bash
 ```
 
-This installs `git`, `python3` and `fzf` if missing (via `apt`/`brew`/`dnf`/`pacman`), clones the
-repo into `~/.local/share/pitty`, and links the `pitty` command into `~/.local/bin`. Re-run the
-same one-liner any time to update.
+This installs `git`, `python3` and `fzf` if missing (via `apt`, `brew`, `dnf` or `pacman`),
+clones the repo into `~/.local/share/pitty`, links the `pitty` command into `~/.local/bin`, and
+asks which language you want the playbooks in (English or Italiano). The choice is saved to
+`~/.config/pitty/lang` and only asked once; set `PITTY_LANG=en` or `PITTY_LANG=it` before running
+the installer to skip the prompt. Re-running the same command later updates the installation.
 
 ### Manual install
 
@@ -65,67 +106,49 @@ pitty
 
 | Key | Action |
 |---|---|
-| type anything | fuzzy-search across category, title and the command itself |
-| `ENTER` | copy the selected command to your clipboard |
+| type anything | fuzzy search across category, title and command |
+| `ENTER` | copy the selected command to the clipboard |
 | `Ctrl-S` | switch between the Linux and Windows/AD playbook |
 | `Ctrl-E` | open the source Markdown at the exact line, in `$EDITOR` |
 | `Ctrl-P` | toggle preview layout (bottom / right) |
 | `ESC` | quit |
 
-Export the variables a command expects (`$IP`, `$DOMAIN`, `$USER`, `$PASS`, `$TUN0`, `$LPORT`, …)
-before copying — see the *"Definizione Variabili"* section of each playbook. Highlighted `$VAR`
-tokens are things you export; highlighted `<placeholders>` are things you fill in by hand.
+Export the variables a command expects (`$IP`, `$DOMAIN`, `$USER`, `$PASS`, `$TUN0`, `$LPORT`,
+etc.) before copying; see the "Definizione Variabili" section at the top of each playbook.
+Highlighted `$VAR` tokens are things you export; highlighted `<placeholders>` are things you fill
+in by hand.
 
-### Useful flags
+Useful flags:
 
 ```bash
 pitty --stats           # entry count per playbook
 pitty --rebuild-cache   # force a re-index (normally automatic on file change)
 ```
 
-## What's inside
-
-Two playbooks, written in Italian (commands and tool names stay in English where that's how
-you'd actually type them), covering:
-
-- **Linux**: recon & nmap pipelines, service triage (SMB/LDAP/SNMP/NFS/Redis/MySQL/…), full web
-  exploitation (SQLi + sqlmap, command injection, SSRF, XSS, LFI/RFI + LFI2RCE, SSTI, XXE, file
-  upload, JWT, insecure deserialization, Shellshock/Log4Shell), reverse shells & TTY
-  stabilization, file transfer, internal enumeration, a 7-level privilege escalation ladder
-  (GTFOBins, capabilities, cron/wildcard injection, NFS no_root_squash, docker/lxd, kernel CVEs),
-  pivoting and password cracking.
-- **Windows / Active Directory**: SMB/RPC/Kerberos/LDAP triage, foothold (MSSQL, SMB looting),
-  shell access & Pass-the-Hash, a 6-level local privesc ladder (UAC bypass, potato family,
-  unquoted services, AlwaysInstallElevated, LAPS), the full AD domain-dominance chain
-  (BloodHound → ADCS/Certipy ESC1-ESC8 → RBCD → Shadow Credentials → gMSA → GPO abuse → DCSync),
-  a BloodHound-edge-to-command map (`dacledit`, `owneredit`, `bloodyAD`, RBCD tooling), targeted
-  Kerberoasting, and `SeBackupPrivilege`-based domain compromise.
-
-Every multi-step block is split into individually searchable entries with their own explanation —
-see a command's heading comment (`# 1. ...`) and its caption (`#> ...`) in the Markdown source if
-you want to extend it yourself.
-
 ## Extending it
 
-The playbooks are plain Markdown (`manuals/Linux.md`, `manuals/Windows.md`). Add a new fenced
-` ```bash ` block under any heading; PiTty will pick it up next run (cache auto-invalidates on
-file change). Convention:
+The playbooks are plain Markdown, one pair per language: `manuals/it/Linux.md` and
+`manuals/it/Windows.md` (the source of truth) plus `manuals/en/Linux.md` and
+`manuals/en/Windows.md` (an English translation, kept best effort, same structure). Add a new
+fenced ` ```bash ` block under any heading and PiTty picks it up on the next run (the cache
+auto-invalidates on file change). Convention:
 
 ```markdown
 # 1. Short action title
-#> One-line explanation: what it does / when to reach for it / what to look at
+#> One-line explanation: what it does, when to reach for it, what to look at
 actual-command --here
 ```
 
-Want your own fork of the playbooks without touching this repo? Point `PITTY_MANUALS_DIR` at your
-own directory containing `Linux.md` and `Windows.md`.
+To use your own fork of the playbooks without the language subfolders, point
+`PITTY_MANUALS_DIR` at a directory containing your own `Linux.md` and `Windows.md`; this
+overrides the language selection entirely.
 
 ## Disclaimer
 
 For authorized security testing, CTF competitions (HackTheBox, OSCP-style labs, academic exams)
-and defensive/educational use only. You are responsible for how you use the techniques in these
-playbooks — only against systems you own or are explicitly authorized to test.
+and defensive or educational use only. You are responsible for how you use the techniques in
+these playbooks; only against systems you own or are explicitly authorized to test.
 
 ## License
 
-MIT — see [`LICENSE`](LICENSE).
+MIT, see [`LICENSE`](LICENSE).
