@@ -25,6 +25,7 @@ import re
 import io
 import json
 import shutil
+import time
 import getpass
 import contextlib
 import subprocess
@@ -806,6 +807,7 @@ def handle_open_editor(entry_id):
 #  CTRL-X: SETUP TARGET (porta dentro PiTty il wizard di "htb")
 # ============================================================================
 WORKSPACE_DIR = os.path.expanduser(os.environ.get("PITTY_WORKSPACE_DIR", "~/pentest"))
+VPN_DIR = os.path.expanduser(os.environ.get("PITTY_VPN_DIR", "~/VPNs"))
 
 
 def _get_tun0_ip():
@@ -898,6 +900,45 @@ def _hosts_upsert(ip, domain, hosts_path="/etc/hosts", use_sudo=True):
         print(f"  {C_DANGER}✖{NC} " + ("sudo richiesto per aggiornare /etc/hosts." if LANG == "it" else "sudo required to update /etc/hosts."))
 
 
+def _git_repo_dir():
+    return SCRIPT_DIR if os.path.isdir(os.path.join(SCRIPT_DIR, ".git")) else None
+
+
+def _update_available(repo_dir, timeout=4):
+    """True/False se il remote ha commit nuovi; None se non verificabile
+    (niente rete, nessun upstream): in quel caso non si segnala nulla."""
+    try:
+        subprocess.run(["git", "-C", repo_dir, "fetch", "--quiet"], timeout=timeout, check=True,
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        local = subprocess.run(["git", "-C", repo_dir, "rev-parse", "HEAD"],
+                                capture_output=True, text=True, timeout=3).stdout.strip()
+        remote = subprocess.run(["git", "-C", repo_dir, "rev-parse", "@{u}"],
+                                 capture_output=True, text=True, timeout=3).stdout.strip()
+        if not local or not remote:
+            return None
+        return local != remote
+    except Exception:
+        return None
+
+
+def run_update():
+    repo_dir = _git_repo_dir()
+    if not repo_dir:
+        print(f"  {C_DANGER}✖{NC} " + ("Installazione non gestita da git: aggiorna a mano." if LANG == "it"
+                                       else "Not a git checkout: update manually."))
+        return
+    behind = _update_available(repo_dir, timeout=8)
+    if behind is False:
+        print(f"  {C_SUCC}✔{NC} " + ("Già aggiornato." if LANG == "it" else "Already up to date."))
+        return
+    if subprocess.run(["git", "-C", repo_dir, "pull", "--ff-only"]).returncode == 0:
+        build_cache()
+        print(f"  {C_SUCC}✔{NC} " + ("Aggiornato." if LANG == "it" else "Updated."))
+    else:
+        print(f"  {C_DANGER}✖{NC} " + ("Pull fallito: modifiche locali? Controlla con git." if LANG == "it"
+                                       else "Pull failed: local changes? Check with git."))
+
+
 def _term_cols(default=78):
     try:
         return shutil.get_terminal_size((default, 24)).columns
@@ -952,6 +993,45 @@ def _card_pause(title, body_lines, width=None):
         input(f"{pad}")
     except (EOFError, KeyboardInterrupt):
         pass
+
+
+def _list_vpn_configs():
+    if not os.path.isdir(VPN_DIR):
+        return []
+    return sorted(fn for fn in os.listdir(VPN_DIR) if fn.endswith((".ovpn", ".conf")))
+
+
+def _connect_vpn(card_title, summary):
+    """Picker delle config in PITTY_VPN_DIR (.ovpn = OpenVPN, .conf = WireGuard).
+    Usa solo openvpn / wg-quick direttamente: nessun comando 'vpn' personale."""
+    configs = _list_vpn_configs()
+    if not configs:
+        return None
+    heading = f"Config VPN in {VPN_DIR}:" if LANG == "it" else f"VPN configs in {VPN_DIR}:"
+    body = summary + ["", f"{BOLD}{heading}{NC}"]
+    for idx, fn in enumerate(configs, 1):
+        kind = "WireGuard" if fn.endswith(".conf") else "OpenVPN"
+        body.append(f"{C_ACCENT}[{idx}]{NC} {C_TITLE}{fn}{NC} {C_DIM}({kind}){NC}")
+    body.append("")
+    prompt = (f"Seleziona [1-{len(configs)}] o INVIO per saltare: " if LANG == "it"
+              else f"Select [1-{len(configs)}] or ENTER to skip: ")
+    choice = _card_input(card_title, body, prompt)
+    if not choice or not choice.isdigit() or not (1 <= int(choice) <= len(configs)):
+        return None
+
+    fn = configs[int(choice) - 1]
+    path = os.path.join(VPN_DIR, fn)
+    connecting = ("Connessione a " if LANG == "it" else "Connecting to ") + f"{fn}..."
+    _card(card_title, summary + ["", f"{C_WARN}{connecting}{NC}"])
+
+    if not _sudo_ready():
+        return None
+    if fn.endswith(".conf"):
+        subprocess.run(["sudo", "wg-quick", "up", path])
+    else:
+        subprocess.run(["sudo", "openvpn", "--config", path, "--daemon", "--log", "/tmp/pitty-vpn.log"])
+    time.sleep(3)
+    return _get_tun0_ip()
 
 
 def run_setup():
@@ -1019,14 +1099,8 @@ def run_setup():
     summary.append(f"{C_HEADER}➜{NC} DOMAIN : {C_TITLE}{domain}{NC}")
 
     tun0 = _get_tun0_ip()
-    ask_vpn = not tun0 and shutil.which("vpn")
-    if ask_vpn:
-        q = "VPN offline. Connettersi ora? [Y/n]: " if LANG == "it" else "VPN offline. Connect now? [Y/n]: "
-        ans = _card_input(wizard_title, summary, q)
-        if ans is not None and ans.lower() in ("", "y", "s", "si", "sì", "yes"):
-            _card(wizard_title, summary + [("Connessione VPN..." if LANG == "it" else "Connecting VPN...")])
-            subprocess.run(["vpn", "connect", "machines", "-q"])
-            tun0 = _get_tun0_ip()
+    if not tun0 and _list_vpn_configs():
+        tun0 = _connect_vpn(wizard_title, summary) or ""
 
     # Da qui in poi niente altro input: applichiamo le modifiche e restiamo
     # nella stessa card, aggiungendo lo stato di ogni operazione.
@@ -1175,6 +1249,9 @@ def main():
             build_cache()
             print(f"{C_SUCC}✔{NC} {T('cache_rebuilt', dir=CACHE_DIR)}")
             return
+        elif arg == "--update":
+            run_update()
+            return
         elif arg in ("--stats", "--count"):
             ensure_cache()
             for os_key in ("linux", "windows"):
@@ -1184,6 +1261,17 @@ def main():
                     with open(p) as f:
                         n = sum(1 for _ in f)
                 print(f"{C_ACCENT}{os_key:<8}{NC} {C_TITLE}{n}{NC} {T('entries_word')}")
+            repo_dir = _git_repo_dir()
+            if repo_dir and _update_available(repo_dir, timeout=3):
+                msg = "Aggiornamento disponibile!" if LANG == "it" else "Update available!"
+                print(f"\n  {C_WARN}➜{NC} {BOLD}{msg}{NC}")
+                q = "Eseguire 'pitty --update' ora? [Y/n]: " if LANG == "it" else "Run 'pitty --update' now? [Y/n]: "
+                try:
+                    ans = input(f"  {C_HEADER}➜{NC} {q}").strip().lower()
+                except (EOFError, KeyboardInterrupt):
+                    ans = "n"
+                if ans in ("", "y", "s", "si", "sì", "yes"):
+                    run_update()
             return
 
     run_interactive()
