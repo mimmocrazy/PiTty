@@ -119,9 +119,24 @@ pitty
 
 Ctrl-X suspends the picker and walks you through a short wizard: pick an existing target or name
 a new one, confirm its IP (autofilled from `/etc/hosts` when it recognizes a `<name>.htb` entry)
-and domain, and it updates `/etc/hosts` (asks for `sudo`), offers to bring up your VPN if a `vpn`
-command is on your `PATH`, and creates `<workspace>/<target>/{scans,files,exploits}`. The
-workspace root defaults to `~/pentest`; override it with `PITTY_WORKSPACE_DIR`.
+and domain, and it updates `/etc/hosts` (asks for `sudo`), optionally brings up a VPN, and creates
+`<workspace>/<target>/{scans,files,exploits}`.
+
+Two environment variables control where it looks (set them in your `~/.bashrc` / `~/.zshrc`):
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PITTY_WORKSPACE_DIR` | `~/pentest` | Where target folders are created |
+| `PITTY_VPN_DIR` | `~/VPNs` | Folder scanned for VPN configs: `*.ovpn` (OpenVPN) and `*.conf` (WireGuard) |
+
+If `PITTY_VPN_DIR` contains at least one config and no tunnel is up, the wizard shows a numbered
+list and starts the one you pick with `sudo openvpn --config ... --daemon` (log in
+`/tmp/pitty-vpn.log`) or `sudo wg-quick up ...`. If the folder is missing or empty, the VPN step
+is skipped. Example:
+
+```bash
+export PITTY_VPN_DIR="$HOME/htb-vpns"
+```
 
 Export the variables a command expects (`$IP`, `$DOMAIN`, `$USER`, `$PASS`, `$TUN0`, `$LPORT`,
 etc.) before copying; see the "Definizione Variabili" section at the top of each playbook.
@@ -131,7 +146,8 @@ in by hand.
 Useful flags:
 
 ```bash
-pitty --stats           # entry count per playbook
+pitty --stats           # entry count per playbook; offers to update if a new version exists
+pitty --update          # git pull the latest playbooks and code, then re-index
 pitty --rebuild-cache   # force a re-index (normally automatic on file change)
 ```
 
