@@ -149,6 +149,7 @@ Useful flags:
 pitty --stats           # entry count per playbook; offers to update if a new version exists
 pitty --update          # git pull the latest playbooks and code, then re-index
 pitty --rebuild-cache   # force a re-index (normally automatic on file change)
+pitty --delete          # uninstall: removes the command, install folder, cache and config (asks first)
 ```
 
 ## Extending it

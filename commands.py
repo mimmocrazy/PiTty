@@ -939,6 +939,60 @@ def run_update():
                                        else "Pull failed: local changes? Check with git."))
 
 
+def run_delete():
+    """Disinstalla PiTty: symlink, cache, config e (solo se è l'installazione
+    standard) la cartella del repo. Non tocca workspace, VPN o altri dati tuoi."""
+    it = LANG == "it"
+    install_dir = os.path.expanduser(os.environ.get("PITTY_INSTALL_DIR", "~/.local/share/pitty"))
+    bin_dir = os.path.expanduser(os.environ.get("PITTY_BIN_DIR", "~/.local/bin"))
+    link = os.path.join(bin_dir, "pitty")
+
+    targets = []
+    if os.path.islink(link) and os.path.realpath(link) == SCRIPT_PATH:
+        targets.append(link)
+    custom_checkout = None
+    if os.path.realpath(SCRIPT_DIR) == os.path.realpath(install_dir):
+        targets.append(SCRIPT_DIR)
+    else:
+        custom_checkout = SCRIPT_DIR
+    for extra in (CACHE_DIR, os.path.dirname(LANG_CONFIG_FILE), STATE_FILE):
+        if os.path.exists(extra):
+            targets.append(extra)
+
+    if not targets:
+        print(f"  {C_WARN}➜{NC} " + ("Niente da rimuovere." if it else "Nothing to remove."))
+        return
+
+    print(f"\n  {BOLD}" + ("Verrà rimosso:" if it else "This will be removed:") + f"{NC}")
+    for t in targets:
+        print(f"    {C_DANGER}✖{NC} {t}")
+    if custom_checkout:
+        note = ("Installazione in una cartella personalizzata, NON viene toccata: "
+                if it else "Custom install location, left untouched: ")
+        print(f"\n  {C_WARN}➜{NC} {note}{custom_checkout}")
+    print(f"\n  {C_SUBTLE}" + ("Workspace, config VPN e manuali tuoi restano intatti." if it
+                              else "Your workspace, VPN configs and own manuals are left intact.") + f"{NC}")
+
+    q = "Procedere? [y/N]: " if not it else "Procedere? [s/N]: "
+    try:
+        ans = input(f"\n  {C_HEADER}➜{NC} {q}").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        ans = ""
+    if ans not in ("y", "yes", "s", "si", "sì"):
+        print(f"  {C_WARN}➜{NC} " + ("Annullato." if it else "Cancelled."))
+        return
+
+    for t in targets:
+        try:
+            if os.path.islink(t) or os.path.isfile(t):
+                os.remove(t)
+            else:
+                shutil.rmtree(t)
+        except OSError as e:
+            print(f"  {C_DANGER}✖{NC} {t}: {e}")
+    print(f"  {C_SUCC}✔{NC} " + ("PiTty disinstallato." if it else "PiTty uninstalled."))
+
+
 def _term_cols(default=78):
     try:
         return shutil.get_terminal_size((default, 24)).columns
@@ -1251,6 +1305,9 @@ def main():
             return
         elif arg == "--update":
             run_update()
+            return
+        elif arg == "--delete":
+            run_delete()
             return
         elif arg in ("--stats", "--count"):
             ensure_cache()

@@ -92,12 +92,10 @@ if [ -n "${PITTY_LANG:-}" ]; then
     echo "$PITTY_LANG" > "$LANG_CONFIG_FILE"
 elif [ ! -f "$LANG_CONFIG_FILE" ]; then
     echo
-    printf "${C_CYAN}?${NC} Choose a language for the playbooks:\n"
-    printf "    ${C_DIM}[1]${NC} English\n"
-    printf "    ${C_DIM}[2]${NC} Italiano\n"
     lang_choice=""
     if [ -r /dev/tty ]; then
-        read -r -p "  > " lang_choice < /dev/tty 2>/dev/null || lang_choice=""
+        printf "  ${C_CYAN}?${NC} Playbook language ${C_DIM}[1] English  [2] Italiano${NC} (default 2): " > /dev/tty 2>/dev/null || true
+        IFS= read -r lang_choice < /dev/tty 2>/dev/null || lang_choice=""
     fi
     case "$lang_choice" in
         1|[eE]*) echo en > "$LANG_CONFIG_FILE" ;;
