@@ -19,9 +19,9 @@ C_RED='\033[1;38;5;203m'
 C_DIM='\033[38;5;241m'
 NC='\033[0m'
 
-info()  { printf "  ${C_CYAN}➜${NC} %s\n" "$1"; }
-ok()    { printf "  ${C_GREEN}✔${NC} %s\n" "$1"; }
-err()   { printf "  ${C_RED}✖${NC} %s\n" "$1" >&2; }
+info()  { printf "  ${C_CYAN}➜${NC} %b\n" "$1"; }
+ok()    { printf "  ${C_GREEN}✔${NC} %b\n" "$1"; }
+err()   { printf "  ${C_RED}✖${NC} %b\n" "$1" >&2; }
 
 # ------------------------------------------------------------------------------
 # 1. Dipendenze

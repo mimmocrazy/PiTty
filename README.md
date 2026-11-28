@@ -29,7 +29,7 @@ Every pentest cheatsheet eventually becomes an unsearchable wall of Markdown. Pi
 Markdown (so it's still readable, editable, versionable, and Obsidian-friendly) but puts a real
 search engine and a premium terminal UI in front of it:
 
-- **~470 commands** across Linux and Windows/AD, organized by attack phase.
+- **474 commands** across Linux and Windows/AD, organized by attack phase.
 - **Fuzzy search over the whole command**, not just the heading — searching `nxc` or `dacledit`
   actually finds something.
 - **Every command has a one-line "why"**, not just a title — so you remember *when* to reach for
