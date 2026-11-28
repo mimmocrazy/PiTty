@@ -1,0 +1,10 @@
+# Bytecode / cache Python
+__pycache__/
+*.pyc
+
+# Cache di PiTty (rigenerata automaticamente da commands.py)
+.cache/
+
+# Editor / OS
+.DS_Store
+*.swp
