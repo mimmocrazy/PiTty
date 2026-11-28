@@ -34,6 +34,9 @@ command, with a short explanation of when it applies.
 - Copy the selected command to the clipboard on Enter.
 - Open the source Markdown at the exact line with Ctrl-E.
 - Switch between the Linux and Windows/AD playbook with Ctrl-S.
+- Set up a new target with Ctrl-X: pick or name a target, enter its IP and domain, update
+  `/etc/hosts`, optionally bring up your VPN, and create a `scans/files/exploits` workspace,
+  all without leaving the picker.
 - No network calls, no telemetry: it is a local `fzf` wrapper over Markdown files on disk.
 
 ## Command coverage
@@ -108,10 +111,17 @@ pitty
 |---|---|
 | type anything | fuzzy search across category, title and command |
 | `ENTER` | copy the selected command to the clipboard |
+| `Ctrl-X` | set up a new target (name, IP, domain, hosts file, workspace folders) |
 | `Ctrl-S` | switch between the Linux and Windows/AD playbook |
 | `Ctrl-E` | open the source Markdown at the exact line, in `$EDITOR` |
 | `Ctrl-P` | toggle preview layout (bottom / right) |
 | `ESC` | quit |
+
+Ctrl-X suspends the picker and walks you through a short wizard: pick an existing target or name
+a new one, confirm its IP (autofilled from `/etc/hosts` when it recognizes a `<name>.htb` entry)
+and domain, and it updates `/etc/hosts` (asks for `sudo`), offers to bring up your VPN if a `vpn`
+command is on your `PATH`, and creates `<workspace>/<target>/{scans,files,exploits}`. The
+workspace root defaults to `~/pentest`; override it with `PITTY_WORKSPACE_DIR`.
 
 Export the variables a command expects (`$IP`, `$DOMAIN`, `$USER`, `$PASS`, `$TUN0`, `$LPORT`,
 etc.) before copying; see the "Definizione Variabili" section at the top of each playbook.
