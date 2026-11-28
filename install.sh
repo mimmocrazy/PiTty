@@ -2,13 +2,13 @@
 # ==============================================================================
 # PiTty — installer
 #
-#   curl -fsSL https://raw.githubusercontent.com/<OWNER>/PiTty/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/mimmocrazy/PiTty/main/install.sh | bash
 #
 # Idempotent: safe to re-run. Re-running also acts as an updater (git pull).
 # ==============================================================================
 set -euo pipefail
 
-REPO_URL="${PITTY_REPO_URL:-https://github.com/<OWNER>/PiTty.git}"
+REPO_URL="${PITTY_REPO_URL:-https://github.com/mimmocrazy/PiTty.git}"
 INSTALL_DIR="${PITTY_INSTALL_DIR:-$HOME/.local/share/pitty}"
 BIN_DIR="${PITTY_BIN_DIR:-$HOME/.local/bin}"
 BIN_NAME="pitty"

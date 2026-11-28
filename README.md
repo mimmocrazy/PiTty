@@ -40,7 +40,7 @@ search engine and a premium terminal UI in front of it:
 ## Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/<OWNER>/PiTty/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/mimmocrazy/PiTty/main/install.sh | bash
 ```
 
 This installs `git`, `python3` and `fzf` if missing (via `apt`/`brew`/`dnf`/`pacman`), clones the
@@ -50,7 +50,7 @@ same one-liner any time to update.
 ### Manual install
 
 ```bash
-git clone https://github.com/<OWNER>/PiTty.git ~/.local/share/pitty
+git clone https://github.com/mimmocrazy/PiTty.git ~/.local/share/pitty
 ln -sf ~/.local/share/pitty/commands.py ~/.local/bin/pitty
 chmod +x ~/.local/share/pitty/commands.py
 ```
