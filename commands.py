@@ -22,9 +22,11 @@ Architettura:
 import sys
 import os
 import re
+import io
 import json
 import shutil
 import getpass
+import contextlib
 import subprocess
 
 # ----------------------------------------------------------------------------
@@ -844,10 +846,24 @@ def _known_ip_for(target, hosts_path="/etc/hosts"):
     return ""
 
 
+def _sudo_ready():
+    """Ottiene/verifica il ticket sudo PRIMA di qualunque comando con stdin
+    reindirizzato. Farlo dopo (sudo che chiede la password mentre lo stesso
+    processo ha anche uno stdin a pipe con altri dati) è quello che manda in
+    confusione il terminale: la password viene letta dalla pipe invece che
+    dal tty, l'eco non si ripristina bene e il terminale resta rotto anche
+    dopo 'clear' (serve 'reset'). Qui la password, se serve, la legge dal
+    vero tty, in un comando a parte, senza nessuno stdin reindirizzato."""
+    if subprocess.run(["sudo", "-n", "true"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+        return True
+    return subprocess.run(["sudo", "-v"]).returncode == 0
+
+
 def _hosts_upsert(ip, domain, hosts_path="/etc/hosts", use_sudo=True):
     """Aggiunge/aggiorna 'ip domain' in /etc/hosts, senza interpolare input utente
     in una shell (niente injection): si legge/filtra/riscrive il file in Python,
-    il comando sudo riceve il contenuto già pronto via stdin."""
+    il comando sudo riceve il contenuto già pronto via stdin (ticket già ottenuto
+    a parte da _sudo_ready, vedi sopra)."""
     try:
         with open(hosts_path, "r", encoding="utf-8", errors="ignore") as f:
             lines = f.readlines()
@@ -868,6 +884,11 @@ def _hosts_upsert(ip, domain, hosts_path="/etc/hosts", use_sudo=True):
 
     new_lines = [l for l in lines if not matches(l)]
     new_lines.append(f"{ip}\t{domain}\n")
+
+    if use_sudo and not _sudo_ready():
+        print(f"  {C_DANGER}✖{NC} " + ("sudo richiesto per aggiornare /etc/hosts." if LANG == "it" else "sudo required to update /etc/hosts."))
+        return
+
     try:
         cmd = (["sudo", "tee", hosts_path] if use_sudo else ["tee", hosts_path])
         subprocess.run(cmd, input="".join(new_lines).encode(), stdout=subprocess.DEVNULL, check=True)
@@ -877,110 +898,168 @@ def _hosts_upsert(ip, domain, hosts_path="/etc/hosts", use_sudo=True):
         print(f"  {C_DANGER}✖{NC} " + ("sudo richiesto per aggiornare /etc/hosts." if LANG == "it" else "sudo required to update /etc/hosts."))
 
 
+def _term_cols(default=78):
+    try:
+        return shutil.get_terminal_size((default, 24)).columns
+    except Exception:
+        return default
+
+
+def _card(title, body_lines, width=None):
+    """Pulisce lo schermo e disegna una card centrata (stesso stile delle box
+    dell'anteprima), cosi' ogni passo del wizard sembra una finestra dentro
+    PiTty invece di un prompt che scorre nel terminale nudo. Ritorna il
+    padding sinistro da riusare per allineare un eventuale prompt input()
+    subito sotto la card."""
+    cols = _term_cols()
+    w = width or min(76, max(40, cols - 8))
+    pad = " " * max(0, (cols - w - 2) // 2)
+    bar = _fg(HTB_GREEN)
+
+    sys.stdout.write("\033[2J\033[H")  # schermo pulito, cursore in alto
+    print()
+    ttl = f" {title} "
+    left_dash = max(0, (w - vlen(ttl)) // 2)
+    right_dash = max(0, w - vlen(ttl) - left_dash)
+    print(f"{pad}{bar}╭{'─' * left_dash}{NC}{BOLD}{ttl}{NC}{bar}{'─' * right_dash}╮{NC}")
+    blank = f"{pad}{bar}│{NC}{' ' * w}{bar}│{NC}"
+    print(blank)
+    for line in body_lines:
+        content = f"  {line}"
+        fill = max(0, w - vlen(content))
+        print(f"{pad}{bar}│{NC}{content}{' ' * fill}{bar}│{NC}")
+    print(blank)
+    print(f"{pad}{bar}╰{'─' * w}╯{NC}")
+    print()
+    return pad
+
+
+def _card_input(title, body_lines, prompt, width=None):
+    """Card + prompt input() subito sotto, sulla stessa schermata pulita."""
+    pad = _card(title, body_lines, width=width)
+    try:
+        return input(f"{pad}{C_HEADER}➜{NC} {prompt}").strip()
+    except (EOFError, KeyboardInterrupt):
+        return None
+
+
+def _card_pause(title, body_lines, width=None):
+    """Card + attesa INVIO: usata per errori/annullo, cosi' il messaggio resta
+    visibile invece di sparire nell'istante in cui fzf riprende lo schermo."""
+    cont = "Premi INVIO per tornare a PiTty..." if LANG == "it" else "Press ENTER to go back to PiTty..."
+    pad = _card(title, body_lines + ["", f"{C_SUBTLE}{cont}{NC}"], width=width)
+    try:
+        input(f"{pad}")
+    except (EOFError, KeyboardInterrupt):
+        pass
+
+
 def run_setup():
     """Equivalente, dentro PiTty (Ctrl-X), del wizard interattivo di 'htb':
-    nome target, IP, dominio, /etc/hosts, VPN opzionale, cartelle di lavoro."""
+    nome target, IP, dominio, /etc/hosts, VPN opzionale, cartelle di lavoro.
+    Resta visivamente dentro una card centrata passo per passo invece di
+    scaricare l'utente su un prompt di shell grezzo."""
     os.makedirs(WORKSPACE_DIR, exist_ok=True)
-
-    title = "Setup nuovo target" if LANG == "it" else "New target setup"
-    print(f"\n{C_ACCENT}::{NC} {BOLD}PiTty · {title}{NC}\n")
+    wizard_title = "PiTty · Setup target"
 
     existing = sorted(
         d for d in os.listdir(WORKSPACE_DIR)
         if os.path.isdir(os.path.join(WORKSPACE_DIR, d)) and not d.startswith(".")
     )
 
+    body = []
     if existing:
-        label = "Target attivi" if LANG == "it" else "Active targets"
-        print(f"  {BOLD}{label}:{NC}")
+        label = "Target attivi:" if LANG == "it" else "Active targets:"
+        body.append(f"{BOLD}{label}{NC}")
         for idx, name in enumerate(existing, 1):
             ip_hint = _known_ip_for(name)
-            if ip_hint:
-                print(f"  {C_ACCENT}[{idx}]{NC} {C_TITLE}{name:<20}{NC} {C_SUCC}({ip_hint}){NC}")
-            else:
-                print(f"  {C_ACCENT}[{idx}]{NC} {C_TITLE}{name}{NC}")
-        print()
+            tag = f" {C_SUCC}({ip_hint}){NC}" if ip_hint else ""
+            body.append(f"{C_ACCENT}[{idx}]{NC} {C_TITLE}{name}{NC}{tag}")
+        body.append("")
         name_prompt = (f"Seleziona [1-{len(existing)}] o scrivi un nuovo nome: " if LANG == "it"
                        else f"Select [1-{len(existing)}] or type a new name: ")
     else:
+        body.append("Nessun target attivo." if LANG == "it" else "No active targets yet.")
         name_prompt = "Nome target: " if LANG == "it" else "Target name: "
 
-    try:
-        raw = input(f"  {C_HEADER}➜{NC} {name_prompt}").strip()
-    except (EOFError, KeyboardInterrupt):
-        print()
+    raw = _card_input(wizard_title, body, name_prompt)
+    if raw is None:
+        _card_pause(wizard_title, [("Annullato." if LANG == "it" else "Cancelled.")])
         return
-
-    if raw.isdigit() and existing and 1 <= int(raw) <= len(existing):
-        target = existing[int(raw) - 1]
-    else:
-        target = raw
-
+    target = existing[int(raw) - 1] if raw.isdigit() and existing and 1 <= int(raw) <= len(existing) else raw
     if not target:
-        print(f"  {C_DANGER}✖{NC} " + ("Nome target obbligatorio." if LANG == "it" else "Target name is required."))
+        _card_pause(wizard_title, [f"{C_DANGER}✖{NC} " + ("Nome target obbligatorio." if LANG == "it" else "Target name is required.")])
         return
+
+    summary = [f"{C_HEADER}➜{NC} TARGET : {C_TITLE}{target}{NC}"]
 
     known_ip = _known_ip_for(target)
     if LANG == "it":
         ip_prompt = f"IP target [{known_ip}]: " if known_ip else "IP target: "
     else:
         ip_prompt = f"Target IP [{known_ip}]: " if known_ip else "Target IP: "
-    try:
-        ip = input(f"  {C_HEADER}➜{NC} {ip_prompt}").strip() or known_ip
-    except (EOFError, KeyboardInterrupt):
-        print()
+    raw_ip = _card_input(wizard_title, summary, ip_prompt)
+    if raw_ip is None:
+        _card_pause(wizard_title, summary + [("Annullato." if LANG == "it" else "Cancelled.")])
         return
+    ip = raw_ip or known_ip
     if not ip:
-        print(f"  {C_DANGER}✖{NC} " + ("IP obbligatorio." if LANG == "it" else "IP is required."))
+        _card_pause(wizard_title, summary + [f"{C_DANGER}✖{NC} " + ("IP obbligatorio." if LANG == "it" else "IP is required.")])
         return
+
+    summary.append(f"{C_HEADER}➜{NC} IP     : {C_TITLE}{ip}{NC}")
 
     default_domain = f"{target.lower()}.htb"
     dom_prompt = f"Dominio [{default_domain}]: " if LANG == "it" else f"Domain [{default_domain}]: "
-    try:
-        domain = input(f"  {C_HEADER}➜{NC} {dom_prompt}").strip() or default_domain
-    except (EOFError, KeyboardInterrupt):
-        print()
+    raw_dom = _card_input(wizard_title, summary, dom_prompt)
+    if raw_dom is None:
+        _card_pause(wizard_title, summary + [("Annullato." if LANG == "it" else "Cancelled.")])
         return
-
-    _hosts_upsert(ip, domain)
+    domain = raw_dom or default_domain
+    summary.append(f"{C_HEADER}➜{NC} DOMAIN : {C_TITLE}{domain}{NC}")
 
     tun0 = _get_tun0_ip()
-    if not tun0 and shutil.which("vpn"):
+    ask_vpn = not tun0 and shutil.which("vpn")
+    if ask_vpn:
         q = "VPN offline. Connettersi ora? [Y/n]: " if LANG == "it" else "VPN offline. Connect now? [Y/n]: "
-        try:
-            ans = input(f"  {C_HEADER}➜{NC} {q}").strip().lower()
-        except (EOFError, KeyboardInterrupt):
-            ans = "n"
-        if ans in ("", "y", "s", "si", "sì", "yes"):
+        ans = _card_input(wizard_title, summary, q)
+        if ans is not None and ans.lower() in ("", "y", "s", "si", "sì", "yes"):
+            _card(wizard_title, summary + [("Connessione VPN..." if LANG == "it" else "Connecting VPN...")])
             subprocess.run(["vpn", "connect", "machines", "-q"])
             tun0 = _get_tun0_ip()
+
+    # Da qui in poi niente altro input: applichiamo le modifiche e restiamo
+    # nella stessa card, aggiungendo lo stato di ogni operazione.
+    applying = "Applico le modifiche..." if LANG == "it" else "Applying changes..."
+    _card(wizard_title, summary + ["", f"{C_WARN}{applying}{NC}"])
+
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        _hosts_upsert(ip, domain)
+    hosts_lines = [l for l in buf.getvalue().splitlines() if l.strip()]
 
     target_dir = os.path.join(WORKSPACE_DIR, target)
     for sub in ("scans", "files", "exploits"):
         os.makedirs(os.path.join(target_dir, sub), exist_ok=True)
 
-    print()
-    overview = "Target pronto" if LANG == "it" else "Target ready"
-    print(f"{C_ACCENT}::{NC} {BOLD}{overview}{NC}")
-    print(f"  {C_HEADER}➜{NC} {'TARGET':<8} : {C_TITLE}{target}{NC}")
-    print(f"  {C_HEADER}➜{NC} {'IP':<8} : {C_TITLE}{ip}{NC}")
-    print(f"  {C_HEADER}➜{NC} {'DOMAIN':<8} : {C_TITLE}{domain}{NC}")
     if tun0:
-        print(f"  {C_HEADER}➜{NC} {'TUN0':<8} : {C_SUCC}{tun0}{NC}")
+        summary.append(f"{C_HEADER}➜{NC} TUN0   : {C_SUCC}{tun0}{NC}")
     else:
-        off = "Non rilevato (VPN offline)" if LANG == "it" else "Not detected (VPN offline)"
-        print(f"  {C_DANGER}✖{NC} {'TUN0':<8} : {C_DANGER}{off}{NC}")
-    print(f"  {C_HEADER}➜{NC} {'PATH':<8} : {C_TITLE}{target_dir}{NC}")
+        off = "non rilevato (VPN offline)" if LANG == "it" else "not detected (VPN offline)"
+        summary.append(f"{C_DANGER}✖{NC} TUN0   : {C_DANGER}{off}{NC}")
+    summary.append(f"{C_HEADER}➜{NC} PATH   : {C_TITLE}{target_dir}{NC}")
+    summary.append("")
+    summary.extend(hosts_lines)
+    summary.append("")
+    scans_label = "Scan nmap consigliati:" if LANG == "it" else "Suggested nmap scans:"
+    summary.append(f"{BOLD}{scans_label}{NC}")
+    summary.append(f"{C_DIM}nmap -sC -sV -Pn --min-rate 5000 -oN scans/initial.nmap {ip}{NC}")
+    summary.append(f"{C_DIM}nmap -p- --min-rate 5000 -Pn -oN scans/allports.nmap {ip} &{NC}")
 
-    print()
-    scans_label = "Scan nmap consigliati" if LANG == "it" else "Suggested nmap scans"
-    print(f"{C_ACCENT}::{NC} {BOLD}{scans_label}{NC}")
-    print(f"  {C_HEADER}➜{NC} {C_DIM}nmap -sC -sV -Pn --min-rate 5000 -oN scans/initial.nmap {ip}{NC}")
-    print(f"  {C_HEADER}➜{NC} {C_DIM}nmap -p- --min-rate 5000 -Pn -oN scans/allports.nmap {ip} &{NC}")
-
-    cont = "\nPremi INVIO per tornare a PiTty..." if LANG == "it" else "\nPress ENTER to go back to PiTty..."
+    cont = "Premi INVIO per tornare a PiTty..." if LANG == "it" else "Press ENTER to go back to PiTty..."
+    pad = _card(wizard_title, summary)
     try:
-        input(cont)
+        input(f"{pad}{C_SUBTLE}{cont}{NC}")
     except (EOFError, KeyboardInterrupt):
         pass
 
