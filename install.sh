@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# PiTty — installer
+#
+#   curl -fsSL https://raw.githubusercontent.com/<OWNER>/PiTty/main/install.sh | bash
+#
+# Idempotent: safe to re-run. Re-running also acts as an updater (git pull).
+# ==============================================================================
+set -euo pipefail
+
+REPO_URL="${PITTY_REPO_URL:-https://github.com/<OWNER>/PiTty.git}"
+INSTALL_DIR="${PITTY_INSTALL_DIR:-$HOME/.local/share/pitty}"
+BIN_DIR="${PITTY_BIN_DIR:-$HOME/.local/bin}"
+BIN_NAME="pitty"
+
+C_GREEN='\033[1;38;5;150m'
+C_CYAN='\033[1;38;5;111m'
+C_RED='\033[1;38;5;203m'
+C_DIM='\033[38;5;241m'
+NC='\033[0m'
+
+info()  { printf "  ${C_CYAN}➜${NC} %s\n" "$1"; }
+ok()    { printf "  ${C_GREEN}✔${NC} %s\n" "$1"; }
+err()   { printf "  ${C_RED}✖${NC} %s\n" "$1" >&2; }
+
+# ------------------------------------------------------------------------------
+# 1. Dipendenze
+# ------------------------------------------------------------------------------
+install_pkg() {
+    local pkg="$1"
+    if command -v apt-get >/dev/null 2>&1; then
+        sudo apt-get update -qq && sudo apt-get install -y "$pkg"
+    elif command -v brew >/dev/null 2>&1; then
+        brew install "$pkg"
+    elif command -v dnf >/dev/null 2>&1; then
+        sudo dnf install -y "$pkg"
+    elif command -v pacman >/dev/null 2>&1; then
+        sudo pacman -S --noconfirm "$pkg"
+    else
+        return 1
+    fi
+}
+
+check_dep() {
+    local bin="$1" pkg="${2:-$1}"
+    if command -v "$bin" >/dev/null 2>&1; then
+        ok "$bin trovato"
+        return 0
+    fi
+    info "$bin non trovato, provo a installarlo..."
+    if install_pkg "$pkg"; then
+        ok "$bin installato"
+    else
+        err "Impossibile installare $bin automaticamente."
+        err "Installalo manualmente e rilancia questo script."
+        exit 1
+    fi
+}
+
+echo
+printf "${C_GREEN}:: PiTty${NC} ${C_DIM}— installer${NC}\n"
+echo
+
+check_dep git
+check_dep python3
+check_dep fzf
+
+# ------------------------------------------------------------------------------
+# 2. Clone / aggiornamento repository
+# ------------------------------------------------------------------------------
+if [ -d "$INSTALL_DIR/.git" ]; then
+    info "Installazione esistente trovata in $INSTALL_DIR, aggiorno..."
+    git -C "$INSTALL_DIR" pull --ff-only
+    ok "Repository aggiornato"
+else
+    info "Clono PiTty in $INSTALL_DIR..."
+    mkdir -p "$(dirname "$INSTALL_DIR")"
+    git clone --depth 1 "$REPO_URL" "$INSTALL_DIR"
+    ok "Clonato"
+fi
+
+chmod +x "$INSTALL_DIR/commands.py"
+
+# ------------------------------------------------------------------------------
+# 3. Entrypoint sul PATH
+# ------------------------------------------------------------------------------
+mkdir -p "$BIN_DIR"
+ln -sf "$INSTALL_DIR/commands.py" "$BIN_DIR/$BIN_NAME"
+ok "Comando '$BIN_NAME' collegato in $BIN_DIR"
+
+echo
+if ! echo ":$PATH:" | grep -q ":$BIN_DIR:"; then
+    printf "  ${C_RED}!${NC} %s non è nel tuo PATH. Aggiungi questa riga al tuo .bashrc/.zshrc:\n" "$BIN_DIR"
+    printf "      ${C_DIM}export PATH=\"\$PATH:%s\"${NC}\n" "$BIN_DIR"
+    echo
+fi
+
+ok "Installazione completata — lancia: ${C_CYAN}$BIN_NAME${NC}"
+printf "  ${C_DIM}Per aggiornare in futuro: rilancia questo stesso comando di installazione.${NC}\n"
+echo
