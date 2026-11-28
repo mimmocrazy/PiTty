@@ -13,8 +13,9 @@ Architettura:
     del pannello fzf.
   - Il corpo del comando resta ricercabile (è nella colonna visibile), i badge
     di categoria sono digitabili per filtrare (es. "Web", "PrivEsc", "AD").
-  - Portabile: i manuali vengono cercati accanto allo script (dir "manuals/"),
-    override possibile con la variabile d'ambiente PITTY_MANUALS_DIR.
+  - Portabile: i manuali vengono cercati accanto allo script (dir "manuals/<lang>/",
+    lingua scelta da PITTY_LANG o da ~/.config/pitty/lang, default "it"),
+    override diretto possibile con la variabile d'ambiente PITTY_MANUALS_DIR.
 ==============================================================================
 """
 
@@ -173,11 +174,79 @@ SCRIPT_DIR = os.path.dirname(SCRIPT_PATH)
 
 STATE_FILE = f"/tmp/pitty_os_{USER}.txt"
 
-# Manuali bundlati nel repository: PITTY_MANUALS_DIR permette di puntare a una
-# copia propria (es. un fork con playbook aggiuntivi) senza modificare il codice.
-MANUAL_DIR = os.environ.get("PITTY_MANUALS_DIR") or os.path.join(SCRIPT_DIR, "manuals")
-LINUX_MD   = os.path.join(MANUAL_DIR, "Linux.md")
-WINDOWS_MD = os.path.join(MANUAL_DIR, "Windows.md")
+LANG_CONFIG_FILE = os.path.expanduser("~/.config/pitty/lang")
+
+
+def _detect_lang():
+    """Lingua dei manuali: PITTY_LANG > file di config scritto da install.sh > 'it'."""
+    env_lang = os.environ.get("PITTY_LANG", "").strip().lower()
+    if env_lang in ("it", "en"):
+        return env_lang
+    try:
+        with open(LANG_CONFIG_FILE, "r", encoding="utf-8") as f:
+            cfg_lang = f.read().strip().lower()
+            if cfg_lang in ("it", "en"):
+                return cfg_lang
+    except OSError:
+        pass
+    return "it"
+
+
+LANG = _detect_lang()
+
+# UI chrome (hints, labels, errori): segue la lingua dei manuali.
+_STRINGS = {
+    "it": {
+        "note_label": "Nota", "cmd_label": "Comando",
+        "copy": "copia", "quit": "esci", "editor": "editor", "layout": "layout",
+        "switch_os": "switch OS", "copied": "Copiato negli appunti!",
+        "var_hint": 'export prima (vedi sez. "Definizione Variabili")',
+        "place_hint": "da riempire a mano",
+        "fzf_required": "'fzf' è richiesto per PiTty. Installa fzf (https://github.com/junegunn/fzf).",
+        "entry_not_found": "Entry {id} non trovata.",
+        "read_error": "Errore lettura {id}.",
+        "cache_rebuilt": "Cache rigenerata in {dir}",
+        "entries_word": "voci",
+    },
+    "en": {
+        "note_label": "Note", "cmd_label": "Command",
+        "copy": "copy", "quit": "quit", "editor": "editor", "layout": "layout",
+        "switch_os": "switch OS", "copied": "Copied to clipboard!",
+        "var_hint": 'export first (see the "Variable Definitions" section)',
+        "place_hint": "fill in by hand",
+        "fzf_required": "'fzf' is required for PiTty. Install fzf (https://github.com/junegunn/fzf).",
+        "entry_not_found": "Entry {id} not found.",
+        "read_error": "Error reading {id}.",
+        "cache_rebuilt": "Cache rebuilt in {dir}",
+        "entries_word": "entries",
+    },
+}
+
+
+def T(key, **kw):
+    s = _STRINGS.get(LANG, _STRINGS["it"]).get(key, key)
+    return s.format(**kw) if kw else s
+
+# Manuali bundlati nel repository, organizzati per lingua (manuals/it, manuals/en).
+# PITTY_MANUALS_DIR permette di puntare a una copia propria (es. un fork con
+# playbook aggiuntivi) senza sottocartelle di lingua, bypassando LANG.
+_CUSTOM_MANUAL_DIR = os.environ.get("PITTY_MANUALS_DIR")
+if _CUSTOM_MANUAL_DIR:
+    MANUAL_DIR = _CUSTOM_MANUAL_DIR
+    LINUX_MD   = os.path.join(MANUAL_DIR, "Linux.md")
+    WINDOWS_MD = os.path.join(MANUAL_DIR, "Windows.md")
+else:
+    MANUAL_DIR = os.path.join(SCRIPT_DIR, "manuals", LANG)
+    _FALLBACK_DIR = os.path.join(SCRIPT_DIR, "manuals", "it")
+
+    def _resolve_manual(name):
+        p = os.path.join(MANUAL_DIR, name)
+        if os.path.exists(p):
+            return p
+        return os.path.join(_FALLBACK_DIR, name)
+
+    LINUX_MD   = _resolve_manual("Linux.md")
+    WINDOWS_MD = _resolve_manual("Windows.md")
 
 CACHE_DIR  = os.path.expanduser(os.environ.get("PITTY_CACHE_DIR", "~/.cache/pitty"))
 META_DIR   = os.path.join(CACHE_DIR, "meta")   # 1 json per voce (render anteprima dinamico)
@@ -222,9 +291,14 @@ def clean_header(text):
 def is_descriptive_comment(comment):
     lower = comment.lower().strip()
     desc_prefixes = [
+        # italiano
         "output", "esecuzione", "lancia", "estrae", "scansione",
         "se trovi", "test rapido", "fondamentale", "nota:", "preparazione",
         "attenzione", "ricorda", "verifica", "risultato",
+        # english (manuals/en best-effort translation)
+        "run", "execution", "launches", "extracts", "scan",
+        "if you find", "quick test", "critical", "note:", "preparation",
+        "warning", "remember", "check", "result",
     ]
     return any(lower.startswith(p) for p in desc_prefixes)
 
@@ -301,7 +375,8 @@ def split_code_block(code_text, base_title, base_desc, category):
             cm_clean = comment.lower().strip()
 
             if comment:
-                if b_clean == c_clean or "setup iniziale" in b_clean or "definizione variabili" in b_clean:
+                if (b_clean == c_clean or "setup iniziale" in b_clean or "definizione variabili" in b_clean
+                        or "initial setup" in b_clean or "variable definitions" in b_clean):
                     sub_title = comment
                     desc_text = base_desc
                 elif is_descriptive_comment(comment):
@@ -400,7 +475,8 @@ def parse_manual(filepath, os_name):
             if (code_text and not code_text.startswith("aliases:")
                     and "version: 2." not in code_text
                     and not code_text.startswith("alias ")
-                    and "Definizione Variabili" not in title):
+                    and "Definizione Variabili" not in title
+                    and "Variable Definitions" not in title):
                 for item in split_code_block(code_text, title, desc, category):
                     entries.append({
                         "os": os_name, "category": category,
@@ -420,12 +496,15 @@ def parse_manual(filepath, os_name):
 # ============================================================================
 BADGE_MAP = [
     ("Definizione Variabili", "Setup"),
+    ("Variable Definitions", "Setup"),
     ("Setup Iniziale", "Setup"),
+    ("Initial Setup", "Setup"),
     ("Network Reconnaissance", "Recon"),
     ("Service Triage", "Triage"),
     ("Web Recon", "Web"),
     ("Web Exploitation", "Web-Exploit"),
     ("Enumerazione Servizi", "Enum"),
+    ("Service Enumeration", "Enum"),
     ("ACL Abuse", "AD-ACL"),
     ("Reverse Shells", "Shells"),
     ("Shell Access", "Shells"),
@@ -500,7 +579,7 @@ def _render_preview_text(e, cols=92):
     out.append("")
 
     # --- Box comando a larghezza visibile esatta = total (bordo = colore categoria) ---
-    top = f"  {bar}╭─{NC} {C_ACCENT}💻 Comando{NC} {bar}"
+    top = f"  {bar}╭─{NC} {C_ACCENT}💻 {T('cmd_label')}{NC} {bar}"
     out.append(top + "─" * max(0, total - vlen(top) - 1) + f"╮{NC}")
     for cline in code.split("\n"):
         is_comment = cline.strip().startswith("#")
@@ -516,7 +595,7 @@ def _render_preview_text(e, cols=92):
         out.append("")
         first = True
         for lw in _wrap_cmd(desc, total - 12):
-            tag = f"  {C_ACCENT}📖 Nota{NC}  " if first else "            "
+            tag = f"  {C_ACCENT}📖 {T('note_label')}{NC}  " if first else "            "
             out.append(f"{tag}{C_SUBTLE}{lw}{NC}")
             first = False
     out.append("")
@@ -527,17 +606,17 @@ def _render_preview_text(e, cols=92):
     if has_var or has_place:
         hints = []
         if has_var:
-            hints.append(f"{HL_VAR}$VAR{NC}{C_DIM} = export prima (vedi sez. \"Definizione Variabili\"){NC}")
+            hints.append(f"{HL_VAR}$VAR{NC}{C_DIM} = {T('var_hint')}{NC}")
         if has_place:
-            hints.append(f"{HL_PLACE}<…>{NC}{C_DIM} = da riempire a mano{NC}")
+            hints.append(f"{HL_PLACE}<…>{NC}{C_DIM} = {T('place_hint')}{NC}")
         out.append("  " + f"{C_DIM}   ·   {NC}".join(hints))
 
     out.append(
-        f"  {C_SUCC}❯ ENTER{NC} {C_SUBTLE}copia{NC}  {C_MUTED}·{NC}  "
-        f"{C_ACCENT}Ctrl-E{NC} {C_SUBTLE}editor{NC}  {C_MUTED}·{NC}  "
-        f"{C_HEADER}Ctrl-S{NC} {C_SUBTLE}switch OS{NC}  {C_MUTED}·{NC}  "
-        f"{C_HEADER}Ctrl-P{NC} {C_SUBTLE}layout{NC}  {C_MUTED}·{NC}  "
-        f"{C_DANGER}ESC{NC} {C_SUBTLE}esci{NC}"
+        f"  {C_SUCC}❯ ENTER{NC} {C_SUBTLE}{T('copy')}{NC}  {C_MUTED}·{NC}  "
+        f"{C_ACCENT}Ctrl-E{NC} {C_SUBTLE}{T('editor')}{NC}  {C_MUTED}·{NC}  "
+        f"{C_HEADER}Ctrl-S{NC} {C_SUBTLE}{T('switch_os')}{NC}  {C_MUTED}·{NC}  "
+        f"{C_HEADER}Ctrl-P{NC} {C_SUBTLE}{T('layout')}{NC}  {C_MUTED}·{NC}  "
+        f"{C_DANGER}ESC{NC} {C_SUBTLE}{T('quit')}{NC}"
     )
     return "\n".join(out)
 
@@ -639,13 +718,13 @@ def render_preview(entry_id):
     ensure_cache()
     p = os.path.join(META_DIR, entry_id + ".json")
     if not os.path.exists(p):
-        print(f"{C_DANGER}Entry {entry_id} non trovata.{NC}")
+        print(f"{C_DANGER}{T('entry_not_found', id=entry_id)}{NC}")
         return
     try:
         with open(p, "r", encoding="utf-8") as f:
             meta = json.load(f)
     except Exception:
-        print(f"{C_DANGER}Errore lettura {entry_id}.{NC}")
+        print(f"{C_DANGER}{T('read_error', id=entry_id)}{NC}")
         return
     try:
         cols = int(os.environ.get("FZF_PREVIEW_COLUMNS", "92"))
@@ -725,7 +804,7 @@ def toggle_os_transform():
     script_path = SCRIPT_PATH
     prompt = "🪟 [Windows/AD] ❯ " if new_os == "windows" else "🐧 [Linux] ❯ "
     other = "Linux" if new_os == "windows" else "Windows"
-    header = f"  Ctrl-S: → {other}  ·  Ctrl-P: layout  ·  ENTER: copia  ·  Ctrl-E: editor  ·  ESC: esci"
+    header = f"  Ctrl-S: → {other}  ·  Ctrl-P: {T('layout')}  ·  ENTER: {T('copy')}  ·  Ctrl-E: {T('editor')}  ·  ESC: {T('quit')}"
     print(f"change-prompt({prompt})+change-header({header})+reload(python3 {script_path} --list {new_os})")
 
 
@@ -734,7 +813,7 @@ def toggle_os_transform():
 # ============================================================================
 def run_interactive():
     if not shutil.which("fzf"):
-        print(f"  {C_DANGER}✖{NC} 'fzf' è richiesto per PiTty. Installa fzf (https://github.com/junegunn/fzf).")
+        print(f"  {C_DANGER}✖{NC} {T('fzf_required')}")
         sys.exit(1)
 
     ensure_cache()
@@ -743,7 +822,8 @@ def run_interactive():
     script_path = SCRIPT_PATH
 
     prompt = "🐧 [Linux] ❯ "
-    header = "  Ctrl-S: switch OS  ·  Ctrl-P: layout  ·  ENTER: copia  ·  Ctrl-E: editor  ·  ESC: esci"
+    header = (f"  Ctrl-S: {T('switch_os')}  ·  Ctrl-P: {T('layout')}  ·  "
+              f"ENTER: {T('copy')}  ·  Ctrl-E: {T('editor')}  ·  ESC: {T('quit')}")
 
     # Anteprima: render dinamico leggero (legge 1 piccolo JSON, niente re-parse)
     # adattandosi alla larghezza reale del pannello.
@@ -760,7 +840,7 @@ def run_interactive():
         f"--header={header}",
         f"--preview={prev_cmd}",
         "--preview-window=down,55%,border-top,wrap",
-        f"--bind=enter:execute-silent(python3 {script_path} --copy {{1}})+change-header(  ✔ Copiato negli appunti!   ·  Ctrl-S: switch OS  ·  Ctrl-P: layout  ·  ESC: esci)",
+        f"--bind=enter:execute-silent(python3 {script_path} --copy {{1}})+change-header(  ✔ {T('copied')}   ·  Ctrl-S: {T('switch_os')}  ·  Ctrl-P: {T('layout')}  ·  ESC: {T('quit')})",
         f"--bind=ctrl-s:transform(python3 {script_path} --toggle-transform)",
         f"--bind=ctrl-e:execute(python3 {script_path} --open-editor {{1}})",
         "--bind=ctrl-p:change-preview-window(right,60%,border-left,wrap|down,55%,border-top,wrap)",
@@ -819,7 +899,7 @@ def main():
             return
         elif arg in ("--rebuild-cache", "--rebuild"):
             build_cache()
-            print(f"{C_SUCC}✔{NC} Cache rigenerata in {CACHE_DIR}")
+            print(f"{C_SUCC}✔{NC} {T('cache_rebuilt', dir=CACHE_DIR)}")
             return
         elif arg in ("--stats", "--count"):
             ensure_cache()
@@ -829,7 +909,7 @@ def main():
                 if os.path.exists(p):
                     with open(p) as f:
                         n = sum(1 for _ in f)
-                print(f"{C_ACCENT}{os_key:<8}{NC} {C_TITLE}{n}{NC} voci")
+                print(f"{C_ACCENT}{os_key:<8}{NC} {C_TITLE}{n}{NC} {T('entries_word')}")
             return
 
     run_interactive()
