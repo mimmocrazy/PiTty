@@ -207,6 +207,7 @@ _STRINGS = {
         "read_error": "Errore lettura {id}.",
         "cache_rebuilt": "Cache rigenerata in {dir}",
         "entries_word": "voci",
+        "setup": "setup",
     },
     "en": {
         "note_label": "Note", "cmd_label": "Command",
@@ -219,6 +220,7 @@ _STRINGS = {
         "read_error": "Error reading {id}.",
         "cache_rebuilt": "Cache rebuilt in {dir}",
         "entries_word": "entries",
+        "setup": "setup",
     },
 }
 
@@ -613,6 +615,7 @@ def _render_preview_text(e, cols=92):
 
     out.append(
         f"  {C_SUCC}❯ ENTER{NC} {C_SUBTLE}{T('copy')}{NC}  {C_MUTED}·{NC}  "
+        f"{C_ACCENT}Ctrl-X{NC} {C_SUBTLE}{T('setup')}{NC}  {C_MUTED}·{NC}  "
         f"{C_ACCENT}Ctrl-E{NC} {C_SUBTLE}{T('editor')}{NC}  {C_MUTED}·{NC}  "
         f"{C_HEADER}Ctrl-S{NC} {C_SUBTLE}{T('switch_os')}{NC}  {C_MUTED}·{NC}  "
         f"{C_HEADER}Ctrl-P{NC} {C_SUBTLE}{T('layout')}{NC}  {C_MUTED}·{NC}  "
@@ -797,6 +800,191 @@ def handle_open_editor(entry_id):
             return
 
 
+# ============================================================================
+#  CTRL-X: SETUP TARGET (porta dentro PiTty il wizard di "htb")
+# ============================================================================
+WORKSPACE_DIR = os.path.expanduser(os.environ.get("PITTY_WORKSPACE_DIR", "~/pentest"))
+
+
+def _get_tun0_ip():
+    try:
+        out = subprocess.run(["ip", "-4", "addr", "show", "dev", "tun0"],
+                              capture_output=True, text=True, timeout=3).stdout
+        m = re.search(r"inet (\d+\.\d+\.\d+\.\d+)", out)
+        if m:
+            return m.group(1)
+    except Exception:
+        pass
+    try:
+        out = subprocess.run(["ip", "-4", "-o", "addr", "show"],
+                              capture_output=True, text=True, timeout=3).stdout
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) >= 4 and parts[1].startswith("tun"):
+                return parts[3].split("/")[0]
+    except Exception:
+        pass
+    return ""
+
+
+def _known_ip_for(target, hosts_path="/etc/hosts"):
+    """Cerca in /etc/hosts un IP già associato a '<target>.htb' (euristica HTB)."""
+    dom = f"{target.lower()}.htb"
+    try:
+        with open(hosts_path, "r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                s = line.strip()
+                if not s or s.startswith("#"):
+                    continue
+                parts = s.split()
+                if len(parts) >= 2 and dom in parts[1:]:
+                    return parts[0]
+    except OSError:
+        pass
+    return ""
+
+
+def _hosts_upsert(ip, domain, hosts_path="/etc/hosts", use_sudo=True):
+    """Aggiunge/aggiorna 'ip domain' in /etc/hosts, senza interpolare input utente
+    in una shell (niente injection): si legge/filtra/riscrive il file in Python,
+    il comando sudo riceve il contenuto già pronto via stdin."""
+    try:
+        with open(hosts_path, "r", encoding="utf-8", errors="ignore") as f:
+            lines = f.readlines()
+    except OSError:
+        print(f"  {C_DANGER}✖{NC} " + ("Impossibile leggere /etc/hosts." if LANG == "it" else "Could not read /etc/hosts."))
+        return
+
+    dom_re = re.compile(r"\b" + re.escape(domain) + r"\b")
+
+    def matches(l):
+        s = l.strip()
+        return bool(s) and not s.startswith("#") and dom_re.search(l)
+
+    if any(matches(l) and l.split()[0] == ip for l in lines):
+        msg = f"/etc/hosts: {ip} {domain} " + ("già presente" if LANG == "it" else "already present")
+        print(f"  {C_WARN}➜{NC} {msg}")
+        return
+
+    new_lines = [l for l in lines if not matches(l)]
+    new_lines.append(f"{ip}\t{domain}\n")
+    try:
+        cmd = (["sudo", "tee", hosts_path] if use_sudo else ["tee", hosts_path])
+        subprocess.run(cmd, input="".join(new_lines).encode(), stdout=subprocess.DEVNULL, check=True)
+        msg = ("aggiornato" if LANG == "it" else "updated")
+        print(f"  {C_SUCC}✔{NC} /etc/hosts {msg}: {ip} {domain}")
+    except subprocess.CalledProcessError:
+        print(f"  {C_DANGER}✖{NC} " + ("sudo richiesto per aggiornare /etc/hosts." if LANG == "it" else "sudo required to update /etc/hosts."))
+
+
+def run_setup():
+    """Equivalente, dentro PiTty (Ctrl-X), del wizard interattivo di 'htb':
+    nome target, IP, dominio, /etc/hosts, VPN opzionale, cartelle di lavoro."""
+    os.makedirs(WORKSPACE_DIR, exist_ok=True)
+
+    title = "Setup nuovo target" if LANG == "it" else "New target setup"
+    print(f"\n{C_ACCENT}::{NC} {BOLD}PiTty · {title}{NC}\n")
+
+    existing = sorted(
+        d for d in os.listdir(WORKSPACE_DIR)
+        if os.path.isdir(os.path.join(WORKSPACE_DIR, d)) and not d.startswith(".")
+    )
+
+    if existing:
+        label = "Target attivi" if LANG == "it" else "Active targets"
+        print(f"  {BOLD}{label}:{NC}")
+        for idx, name in enumerate(existing, 1):
+            ip_hint = _known_ip_for(name)
+            if ip_hint:
+                print(f"  {C_ACCENT}[{idx}]{NC} {C_TITLE}{name:<20}{NC} {C_SUCC}({ip_hint}){NC}")
+            else:
+                print(f"  {C_ACCENT}[{idx}]{NC} {C_TITLE}{name}{NC}")
+        print()
+        name_prompt = (f"Seleziona [1-{len(existing)}] o scrivi un nuovo nome: " if LANG == "it"
+                       else f"Select [1-{len(existing)}] or type a new name: ")
+    else:
+        name_prompt = "Nome target: " if LANG == "it" else "Target name: "
+
+    try:
+        raw = input(f"  {C_HEADER}➜{NC} {name_prompt}").strip()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return
+
+    if raw.isdigit() and existing and 1 <= int(raw) <= len(existing):
+        target = existing[int(raw) - 1]
+    else:
+        target = raw
+
+    if not target:
+        print(f"  {C_DANGER}✖{NC} " + ("Nome target obbligatorio." if LANG == "it" else "Target name is required."))
+        return
+
+    known_ip = _known_ip_for(target)
+    if LANG == "it":
+        ip_prompt = f"IP target [{known_ip}]: " if known_ip else "IP target: "
+    else:
+        ip_prompt = f"Target IP [{known_ip}]: " if known_ip else "Target IP: "
+    try:
+        ip = input(f"  {C_HEADER}➜{NC} {ip_prompt}").strip() or known_ip
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return
+    if not ip:
+        print(f"  {C_DANGER}✖{NC} " + ("IP obbligatorio." if LANG == "it" else "IP is required."))
+        return
+
+    default_domain = f"{target.lower()}.htb"
+    dom_prompt = f"Dominio [{default_domain}]: " if LANG == "it" else f"Domain [{default_domain}]: "
+    try:
+        domain = input(f"  {C_HEADER}➜{NC} {dom_prompt}").strip() or default_domain
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return
+
+    _hosts_upsert(ip, domain)
+
+    tun0 = _get_tun0_ip()
+    if not tun0 and shutil.which("vpn"):
+        q = "VPN offline. Connettersi ora? [Y/n]: " if LANG == "it" else "VPN offline. Connect now? [Y/n]: "
+        try:
+            ans = input(f"  {C_HEADER}➜{NC} {q}").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            ans = "n"
+        if ans in ("", "y", "s", "si", "sì", "yes"):
+            subprocess.run(["vpn", "connect", "machines", "-q"])
+            tun0 = _get_tun0_ip()
+
+    target_dir = os.path.join(WORKSPACE_DIR, target)
+    for sub in ("scans", "files", "exploits"):
+        os.makedirs(os.path.join(target_dir, sub), exist_ok=True)
+
+    print()
+    overview = "Target pronto" if LANG == "it" else "Target ready"
+    print(f"{C_ACCENT}::{NC} {BOLD}{overview}{NC}")
+    print(f"  {C_HEADER}➜{NC} {'TARGET':<8} : {C_TITLE}{target}{NC}")
+    print(f"  {C_HEADER}➜{NC} {'IP':<8} : {C_TITLE}{ip}{NC}")
+    print(f"  {C_HEADER}➜{NC} {'DOMAIN':<8} : {C_TITLE}{domain}{NC}")
+    if tun0:
+        print(f"  {C_HEADER}➜{NC} {'TUN0':<8} : {C_SUCC}{tun0}{NC}")
+    else:
+        off = "Non rilevato (VPN offline)" if LANG == "it" else "Not detected (VPN offline)"
+        print(f"  {C_DANGER}✖{NC} {'TUN0':<8} : {C_DANGER}{off}{NC}")
+    print(f"  {C_HEADER}➜{NC} {'PATH':<8} : {C_TITLE}{target_dir}{NC}")
+
+    print()
+    scans_label = "Scan nmap consigliati" if LANG == "it" else "Suggested nmap scans"
+    print(f"{C_ACCENT}::{NC} {BOLD}{scans_label}{NC}")
+    print(f"  {C_HEADER}➜{NC} {C_DIM}nmap -sC -sV -Pn --min-rate 5000 -oN scans/initial.nmap {ip}{NC}")
+    print(f"  {C_HEADER}➜{NC} {C_DIM}nmap -p- --min-rate 5000 -Pn -oN scans/allports.nmap {ip} &{NC}")
+
+    cont = "\nPremi INVIO per tornare a PiTty..." if LANG == "it" else "\nPress ENTER to go back to PiTty..."
+    try:
+        input(cont)
+    except (EOFError, KeyboardInterrupt):
+        pass
+
+
 def toggle_os_transform():
     cur = get_current_os()
     new_os = "windows" if cur == "linux" else "linux"
@@ -804,7 +992,9 @@ def toggle_os_transform():
     script_path = SCRIPT_PATH
     prompt = "🪟 [Windows/AD] ❯ " if new_os == "windows" else "🐧 [Linux] ❯ "
     other = "Linux" if new_os == "windows" else "Windows"
-    header = f"  Ctrl-S: → {other}  ·  Ctrl-P: {T('layout')}  ·  ENTER: {T('copy')}  ·  Ctrl-E: {T('editor')}  ·  ESC: {T('quit')}"
+    # Messaggio transitorio, breve: i tasti/azioni restano nel footer dell'anteprima,
+    # qui non li ripetiamo per non duplicare la stessa riga due volte a schermo.
+    header = f"  {C_HEADER}→ {other}{NC}"
     print(f"change-prompt({prompt})+change-header({header})+reload(python3 {script_path} --list {new_os})")
 
 
@@ -822,8 +1012,10 @@ def run_interactive():
     script_path = SCRIPT_PATH
 
     prompt = "🐧 [Linux] ❯ "
-    header = (f"  Ctrl-S: {T('switch_os')}  ·  Ctrl-P: {T('layout')}  ·  "
-              f"ENTER: {T('copy')}  ·  Ctrl-E: {T('editor')}  ·  ESC: {T('quit')}")
+
+    # Niente --header statico: i tasti/azioni sono già nel footer di ogni
+    # anteprima (sotto), un header fisso in alto li duplicherebbe a schermo.
+    # L'header resta disponibile solo per messaggi transitori (copiato, switch OS).
 
     # Anteprima: render dinamico leggero (legge 1 piccolo JSON, niente re-parse)
     # adattandosi alla larghezza reale del pannello.
@@ -837,11 +1029,11 @@ def run_interactive():
         "--delimiter=\\t",
         "--with-nth=2",
         f"--prompt={prompt}",
-        f"--header={header}",
         f"--preview={prev_cmd}",
         "--preview-window=down,55%,border-top,wrap",
-        f"--bind=enter:execute-silent(python3 {script_path} --copy {{1}})+change-header(  ✔ {T('copied')}   ·  Ctrl-S: {T('switch_os')}  ·  Ctrl-P: {T('layout')}  ·  ESC: {T('quit')})",
+        f"--bind=enter:execute-silent(python3 {script_path} --copy {{1}})+change-header(  {C_SUCC}✔ {T('copied')}{NC})",
         f"--bind=ctrl-s:transform(python3 {script_path} --toggle-transform)",
+        f"--bind=ctrl-x:execute(python3 {script_path} --setup)",
         f"--bind=ctrl-e:execute(python3 {script_path} --open-editor {{1}})",
         "--bind=ctrl-p:change-preview-window(right,60%,border-left,wrap|down,55%,border-top,wrap)",
         "--bind=ctrl-u:preview-half-page-up",
@@ -896,6 +1088,9 @@ def main():
         elif arg == "--open-editor":
             if len(sys.argv) > 2:
                 handle_open_editor(sys.argv[2])
+            return
+        elif arg == "--setup":
+            run_setup()
             return
         elif arg in ("--rebuild-cache", "--rebuild"):
             build_cache()
