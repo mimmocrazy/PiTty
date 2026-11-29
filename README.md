@@ -49,6 +49,7 @@ Highlighted `<placeholder>` = fill it in by hand.
 ```bash
 pitty --stats     # entry count, and offers to update when a new version exists
 pitty --update    # pull the latest playbooks and code
+pitty --clear     # unset $IP, $TARGET... in all terminals
 pitty --delete    # uninstall (asks first)
 ```
 

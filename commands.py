@@ -1393,6 +1393,15 @@ def _remove_shell_hook():
             pass
 
 
+def clear_env():
+    """Svuota le variabili del setup in TUTTE le shell: il gancio ricarica questo file
+    a ogni prompt, quindi basta che contenga un 'unset'."""
+    os.makedirs(os.path.dirname(ENV_FILE), exist_ok=True)
+    with open(ENV_FILE, "w", encoding="utf-8") as f:
+        f.write("unset TARGET IP DOMAIN TUN0 TARGET_DIR\n")
+    print(f"  {C_SUCC}✔{NC} " + ("Variabili del target azzerate." if LANG == "it" else "Target variables cleared."))
+
+
 def _write_env_file(target, ip, domain, tun0, target_dir):
     import shlex
     os.makedirs(os.path.dirname(ENV_FILE), exist_ok=True)
@@ -1679,6 +1688,9 @@ def main():
         elif arg in ("--rebuild-cache", "--rebuild"):
             build_cache()
             print(f"{C_SUCC}✔{NC} {T('cache_rebuilt', dir=CACHE_DIR)}")
+            return
+        elif arg == "--clear":
+            clear_env()
             return
         elif arg == "--install-shell":
             install_shell()
