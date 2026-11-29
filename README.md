@@ -52,6 +52,16 @@ pitty --update    # pull the latest playbooks and code
 pitty --delete    # uninstall (asks first)
 ```
 
+### `$IP`, `$TARGET`... in your shell
+
+A program cannot change its parent shell's variables, so `Ctrl-X` saves `TARGET`, `IP`, `DOMAIN`,
+`TUN0` and `TARGET_DIR` to `~/.config/pitty/env`. Add this once to `~/.bashrc` or `~/.zshrc` and
+they appear in every shell, even ones already open (refreshed at each prompt):
+
+```bash
+eval "$(pitty --shell-init)"
+```
+
 ## What's inside
 
 | Linux | Windows / Active Directory |
