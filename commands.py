@@ -1340,6 +1340,27 @@ def run_settings(title):
                 flash = f"{C_SUCC}✔{NC} " + ("Salvato." if it else "Saved.")
 
 
+ENV_FILE = os.path.expanduser("~/.config/pitty/env")
+
+SHELL_INIT = r'''# PiTty: load TARGET/IP/DOMAIN/TUN0 saved by the Ctrl-X setup into this shell
+_pitty_sync() { [ -f "$HOME/.config/pitty/env" ] && . "$HOME/.config/pitty/env"; }
+if [ -n "$ZSH_VERSION" ]; then
+  autoload -Uz add-zsh-hook 2>/dev/null && add-zsh-hook precmd _pitty_sync
+elif [ -n "$BASH_VERSION" ]; then
+  PROMPT_COMMAND="_pitty_sync${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+fi
+_pitty_sync
+'''
+
+
+def _write_env_file(target, ip, domain, tun0, target_dir):
+    import shlex
+    os.makedirs(os.path.dirname(ENV_FILE), exist_ok=True)
+    with open(ENV_FILE, "w", encoding="utf-8") as f:
+        for k, v in (("TARGET", target), ("IP", ip), ("DOMAIN", domain), ("TUN0", tun0), ("TARGET_DIR", target_dir)):
+            f.write(f"export {k}={shlex.quote(v or '')}\n")
+
+
 def _run_setup_inner():
     """Equivalente, dentro PiTty (Ctrl-X), del wizard interattivo di 'htb':
     nome target, IP, dominio, /etc/hosts, VPN opzionale, cartelle di lavoro.
@@ -1435,6 +1456,8 @@ def _run_setup_inner():
     target_dir = os.path.join(WORKSPACE_DIR, target)
     for sub in ("scans", "files", "exploits"):
         os.makedirs(os.path.join(target_dir, sub), exist_ok=True)
+
+    _write_env_file(target, ip, domain, tun0, target_dir)
 
     if tun0:
         summary.append(f"{C_HEADER}➜{NC} TUN0   : {C_SUCC}{tun0}{NC}")
@@ -1583,6 +1606,9 @@ def main():
         elif arg in ("--rebuild-cache", "--rebuild"):
             build_cache()
             print(f"{C_SUCC}✔{NC} {T('cache_rebuilt', dir=CACHE_DIR)}")
+            return
+        elif arg == "--shell-init":
+            print(SHELL_INIT, end="")
             return
         elif arg == "--update":
             run_update()
