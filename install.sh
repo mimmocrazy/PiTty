@@ -65,6 +65,17 @@ check_dep git
 check_dep python3
 check_dep fzf
 
+# Appunti: opzionale, ma senza un backend ENTER non può copiare il comando.
+if ! command -v pbcopy >/dev/null 2>&1 && ! command -v wl-copy >/dev/null 2>&1 \
+   && ! command -v xclip >/dev/null 2>&1 && ! command -v xsel >/dev/null 2>&1 \
+   && ! command -v clip.exe >/dev/null 2>&1; then
+    if [ -n "${WAYLAND_DISPLAY:-}" ]; then
+        info "No clipboard tool found: install ${C_CYAN}wl-clipboard${NC} so ENTER can copy commands."
+    else
+        info "No clipboard tool found: install ${C_CYAN}xclip${NC} so ENTER can copy commands."
+    fi
+fi
+
 # ------------------------------------------------------------------------------
 # 2. Clone / aggiornamento repository
 # ------------------------------------------------------------------------------

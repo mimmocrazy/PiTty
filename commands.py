@@ -211,6 +211,7 @@ _STRINGS = {
         "cache_rebuilt": "Cache rigenerata in {dir}",
         "entries_word": "voci",
         "setup": "setup",
+        "copy_failed": "Nessun appunti disponibile: installa wl-clipboard o xclip. Comando salvato in {path}",
     },
     "en": {
         "note_label": "Note", "cmd_label": "Command",
@@ -224,6 +225,7 @@ _STRINGS = {
         "cache_rebuilt": "Cache rebuilt in {dir}",
         "entries_word": "entries",
         "setup": "setup",
+        "copy_failed": "No clipboard available: install wl-clipboard or xclip. Command saved to {path}",
     },
 }
 
@@ -747,44 +749,77 @@ def _read_code(entry_id):
     return None
 
 
-def copy_to_clipboard(text):
-    # Wayland
-    if shutil.which("wl-copy"):
-        try:
-            subprocess.run(["wl-copy"], input=text.encode("utf-8"), check=False)
-            return True
-        except Exception:
-            pass
-    # X11
-    for tool, args in (("xclip", ["-selection", "clipboard"]), ("xsel", ["--clipboard", "--input"])):
-        if shutil.which(tool):
-            try:
-                subprocess.run([tool] + args, input=text.encode("utf-8"), check=False)
-                return True
-            except Exception:
-                pass
-    # tmux buffer
-    if os.environ.get("TMUX") and shutil.which("tmux"):
-        try:
-            subprocess.run(["tmux", "load-buffer", "-"], input=text.encode("utf-8"), check=False)
-            return True
-        except Exception:
-            pass
-    # OSC52 (SSH / terminali remoti)
+def _run_clip(cmd, data):
     try:
-        import base64
-        b64 = base64.b64encode(text.encode("utf-8")).decode("ascii")
-        sys.stdout.write(f"\033]52;c;{b64}\a")
-        sys.stdout.flush()
-        return True
+        r = subprocess.run(cmd, input=data, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+        return r.returncode == 0
     except Exception:
         return False
+
+
+def copy_to_clipboard(text):
+    """Copia negli appunti provando i backend adatti alla sessione.
+    Ritorna il nome del backend riuscito, oppure None se nessuno ha funzionato."""
+    data = text.encode("utf-8")
+    wayland = bool(os.environ.get("WAYLAND_DISPLAY"))
+    x11 = bool(os.environ.get("DISPLAY"))
+
+    backends = []
+    if sys.platform == "darwin":
+        backends.append(("pbcopy", ["pbcopy"], data))
+    if shutil.which("clip.exe"):  # WSL
+        backends.append(("clip.exe", ["clip.exe"], text.encode("utf-16")))
+    if wayland:
+        backends.append(("wl-copy", ["wl-copy"], data))
+    if x11:
+        backends.append(("xclip", ["xclip", "-selection", "clipboard"], data))
+        backends.append(("xsel", ["xsel", "--clipboard", "--input"], data))
+    backends.append(("termux", ["termux-clipboard-set"], data))
+
+    for name, cmd, payload in backends:
+        if shutil.which(cmd[0]) and _run_clip(cmd, payload):
+            return name
+
+    # tmux: -w propaga anche agli appunti di sistema se il terminale lo permette
+    if os.environ.get("TMUX") and shutil.which("tmux"):
+        if _run_clip(["tmux", "load-buffer", "-w", "-"], data) or _run_clip(["tmux", "load-buffer", "-"], data):
+            return "tmux"
+
+    # OSC52 (SSH / terminali remoti): va scritta su /dev/tty, perché sotto fzf
+    # lo stdout del comando non è il terminale. Non verificabile: ultimo tentativo.
+    try:
+        import base64
+        b64 = base64.b64encode(data).decode("ascii")
+        with open("/dev/tty", "w") as tty:
+            tty.write(f"\033]52;c;{b64}\a")
+        return "osc52"
+    except Exception:
+        return None
 
 
 def handle_selection(entry_id):
     code = _read_code(entry_id)
     if code is not None:
         copy_to_clipboard(code)
+
+
+def copy_transform(entry_id):
+    """Per il bind ENTER: copia e stampa l'azione fzf con l'esito reale
+    (prima mostrava sempre 'copiato' anche se nessun backend aveva funzionato)."""
+    code = _read_code(entry_id)
+    if code is None:
+        return
+    backend = copy_to_clipboard(code)
+    if backend:
+        print(f"change-header(  {C_SUCC}✔ {T('copied')} [{backend}]{NC})")
+        return
+    fallback = os.path.join(CACHE_DIR, "last_command.txt")
+    try:
+        with open(fallback, "w", encoding="utf-8") as f:
+            f.write(code)
+    except OSError:
+        fallback = "?"
+    print(f"change-header(  {C_DANGER}✖ {T('copy_failed', path=fallback)}{NC})")
 
 
 def handle_open_editor(entry_id):
@@ -1238,7 +1273,7 @@ def run_interactive():
         f"--prompt={prompt}",
         f"--preview={prev_cmd}",
         "--preview-window=down,55%,border-top,wrap",
-        f"--bind=enter:execute-silent(python3 {script_path} --copy {{1}})+change-header(  {C_SUCC}✔ {T('copied')}{NC})",
+        f"--bind=enter:transform(python3 {script_path} --copy-transform {{1}})",
         f"--bind=ctrl-s:transform(python3 {script_path} --toggle-transform)",
         f"--bind=ctrl-x:execute(python3 {script_path} --setup)",
         f"--bind=ctrl-e:execute(python3 {script_path} --open-editor {{1}})",
@@ -1287,6 +1322,10 @@ def main():
             return
         elif arg == "--toggle-transform":
             toggle_os_transform()
+            return
+        elif arg == "--copy-transform":
+            if len(sys.argv) > 2:
+                copy_transform(sys.argv[2])
             return
         elif arg == "--copy":
             if len(sys.argv) > 2:
