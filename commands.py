@@ -1125,6 +1125,25 @@ def _term_cols(default=78):
         return default
 
 
+def _fit(text, width):
+    """Taglia a `width` colonne visibili (con "…"), senza spezzare le sequenze ANSI."""
+    if vlen(text) <= width:
+        return text
+    out, used = [], 0
+    for tok in re.split(r"(\x1b\[[0-9;]*m)", text):
+        if _ANSI_RE.fullmatch(tok):
+            out.append(tok)
+            continue
+        for ch in tok:
+            cw = 2 if ch in _WIDE else 1
+            if used + cw > width - 1:
+                out.append("…" + NC)
+                return "".join(out)
+            out.append(ch)
+            used += cw
+    return "".join(out)
+
+
 def _card(title, body_lines, width=None):
     """Pulisce lo schermo e disegna una card centrata (stesso stile delle box
     dell'anteprima), cosi' ogni passo del wizard sembra una finestra dentro
@@ -1132,7 +1151,9 @@ def _card(title, body_lines, width=None):
     padding sinistro da riusare per allineare un eventuale prompt input()
     subito sotto la card."""
     cols = _term_cols()
-    w = width or min(76, max(40, cols - 8))
+    max_w = max(30, cols - 4)
+    needed = max((vlen(f"  {l}") + 2 for l in body_lines), default=0)
+    w = min(width or max(min(76, max(40, cols - 8)), needed), max_w)  # si allarga se serve, mai oltre lo schermo
     pad = " " * max(0, (cols - w - 2) // 2)
     bar = _fg(HTB_GREEN)
 
@@ -1145,7 +1166,7 @@ def _card(title, body_lines, width=None):
     blank = f"{pad}{bar}│{NC}{' ' * w}{bar}│{NC}"
     print(blank)
     for line in body_lines:
-        content = f"  {line}"
+        content = _fit(f"  {line}", w - 1)
         fill = max(0, w - vlen(content))
         print(f"{pad}{bar}│{NC}{content}{' ' * fill}{bar}│{NC}")
     print(blank)
@@ -1285,7 +1306,7 @@ def run_settings(title):
     while True:
         def tag(key):
             if _setting_source(key) == "env":
-                return f" {C_WARN}" + ("(variabile d'ambiente, ha la precedenza)" if it else "(environment variable, takes precedence)") + f"{NC}"
+                return f" {C_WARN}" + ("(da variabile d'ambiente)" if it else "(from env variable)") + f"{NC}"
             return ""
         lang_tag = f" {C_WARN}" + ("(variabile d'ambiente)" if it else "(environment variable)") + f"{NC}" if os.environ.get("PITTY_LANG") else ""
         body = [
