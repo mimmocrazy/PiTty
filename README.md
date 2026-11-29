@@ -70,6 +70,8 @@ Playbooks are in Italian and English; commands and tool names are always as you 
 
 ## Configure
 
+Press `Ctrl-E` on the first screen of the `Ctrl-X` setup to change language, workspace folder and VPN folder; they are saved to `~/.config/pitty/config`. Environment variables below do the same and take precedence.
+
 | Variable | Default | Purpose |
 |---|---|---|
 | `PITTY_LANG` | `~/.config/pitty/lang` | `en` or `it` |

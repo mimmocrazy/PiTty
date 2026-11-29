@@ -841,8 +841,40 @@ def handle_open_editor(entry_id):
 # ============================================================================
 #  CTRL-X: SETUP TARGET (porta dentro PiTty il wizard di "htb")
 # ============================================================================
-WORKSPACE_DIR = os.path.expanduser(os.environ.get("PITTY_WORKSPACE_DIR", "~/pentest"))
-VPN_DIR = os.path.expanduser(os.environ.get("PITTY_VPN_DIR", "~/VPNs"))
+APP_CONFIG_FILE = os.path.expanduser("~/.config/pitty/config")
+
+
+def _read_config():
+    cfg = {}
+    try:
+        with open(APP_CONFIG_FILE, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    k, v = line.split("=", 1)
+                    cfg[k.strip()] = v.strip()
+    except OSError:
+        pass
+    return cfg
+
+
+def _save_config(key, value):
+    cfg = _read_config()
+    cfg[key] = value
+    os.makedirs(os.path.dirname(APP_CONFIG_FILE), exist_ok=True)
+    with open(APP_CONFIG_FILE, "w", encoding="utf-8") as f:
+        f.write("# PiTty settings. Environment variables with the same name take precedence.\n")
+        for k, v in sorted(cfg.items()):
+            f.write(f"{k}={v}\n")
+
+
+def _setting(key, default):
+    """Priorità: variabile d'ambiente > ~/.config/pitty/config > default."""
+    return os.path.expanduser(os.environ.get(key) or _read_config().get(key) or default)
+
+
+WORKSPACE_DIR = _setting("PITTY_WORKSPACE_DIR", "~/pentest")
+VPN_DIR = _setting("PITTY_VPN_DIR", "~/VPNs")
 
 
 def _get_tun0_ip():
@@ -883,17 +915,64 @@ def _known_ip_for(target, hosts_path="/etc/hosts"):
     return ""
 
 
+_SUDO_PW = None
+_SUDO_CTX = None  # (titolo, lista righe) della card in cui chiedere la password
+
+
 def _sudo_ready():
-    """Ottiene/verifica il ticket sudo PRIMA di qualunque comando con stdin
-    reindirizzato. Farlo dopo (sudo che chiede la password mentre lo stesso
-    processo ha anche uno stdin a pipe con altri dati) è quello che manda in
-    confusione il terminale: la password viene letta dalla pipe invece che
-    dal tty, l'eco non si ripristina bene e il terminale resta rotto anche
-    dopo 'clear' (serve 'reset'). Qui la password, se serve, la legge dal
-    vero tty, in un comando a parte, senza nessuno stdin reindirizzato."""
+    """True se sudo è utilizzabile. Se serve la password la chiede DENTRO la card
+    (getpass: eco spento e ripristinato correttamente), la verifica con
+    `sudo -S -v` (stdin = solo la password) e la tiene in memoria finché dura
+    il wizard. Nessun comando sudo riceve mai password e dati sulla stessa pipe,
+    che è ciò che sporcava il terminale."""
+    global _SUDO_PW
+    if _SUDO_PW is not None:
+        return True
     if subprocess.run(["sudo", "-n", "true"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
         return True
-    return subprocess.run(["sudo", "-v"]).returncode == 0
+    if _SUDO_CTX is None:  # uso da riga di comando, fuori dalla card
+        return subprocess.run(["sudo", "-v"]).returncode == 0
+
+    title, summary = _SUDO_CTX
+    it = LANG == "it"
+    note = ""
+    for _ in range(3):
+        body = list(summary) + ["", f"{C_WARN}" + ("Serve la password di sudo." if it else "sudo password required.") + f"{NC}"]
+        if note:
+            body.append(note)
+        pad = _card(title, body)
+        try:
+            pw = getpass.getpass(f"{pad}{C_HEADER}➜{NC} Password sudo: ")
+        except (EOFError, KeyboardInterrupt):
+            return False
+        r = subprocess.run(["sudo", "-S", "-p", "", "-v"], input=(pw + "\n").encode(),
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if r.returncode == 0:
+            _SUDO_PW = pw
+            return True
+        note = f"{C_DANGER}✖{NC} " + ("Password errata." if it else "Wrong password.")
+    return False
+
+
+def _sudo_run(args, **kw):
+    """Esegue `sudo <args>` in silenzio (nessun output sul terminale). La password,
+    se serve, va sullo stdin: i comandi che usiamo non leggono altro da stdin."""
+    if _SUDO_PW is None:
+        cmd, data = ["sudo", "-n"] + args, None
+    else:
+        cmd, data = ["sudo", "-S", "-p", ""] + args, (_SUDO_PW + "\n").encode()
+    return subprocess.run(cmd, input=data, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kw)
+
+
+def _hosts_needs_change(ip, domain, hosts_path="/etc/hosts"):
+    try:
+        with open(hosts_path, "r", encoding="utf-8", errors="ignore") as f:
+            lines = f.readlines()
+    except OSError:
+        return False
+    dom_re = re.compile(r"\b" + re.escape(domain) + r"\b")
+    return not any(l.strip() and not l.strip().startswith("#") and dom_re.search(l) and l.split()[0] == ip
+                   for l in lines)
 
 
 def _hosts_upsert(ip, domain, hosts_path="/etc/hosts", use_sudo=True):
@@ -927,12 +1006,23 @@ def _hosts_upsert(ip, domain, hosts_path="/etc/hosts", use_sudo=True):
         return
 
     try:
-        cmd = (["sudo", "tee", hosts_path] if use_sudo else ["tee", hosts_path])
-        subprocess.run(cmd, input="".join(new_lines).encode(), stdout=subprocess.DEVNULL, check=True)
+        if use_sudo:
+            import tempfile
+            with tempfile.NamedTemporaryFile("w", delete=False, encoding="utf-8", prefix="pitty_hosts_") as tmp:
+                tmp.write("".join(new_lines))
+            try:
+                ok = _sudo_run(["cp", tmp.name, hosts_path]).returncode == 0
+            finally:
+                os.unlink(tmp.name)
+            if not ok:
+                raise OSError("sudo cp failed")
+        else:
+            with open(hosts_path, "w", encoding="utf-8") as f:
+                f.write("".join(new_lines))
         msg = ("aggiornato" if LANG == "it" else "updated")
         print(f"  {C_SUCC}✔{NC} /etc/hosts {msg}: {ip} {domain}")
-    except subprocess.CalledProcessError:
-        print(f"  {C_DANGER}✖{NC} " + ("sudo richiesto per aggiornare /etc/hosts." if LANG == "it" else "sudo required to update /etc/hosts."))
+    except OSError:
+        print(f"  {C_DANGER}✖{NC} " + ("Impossibile aggiornare /etc/hosts." if LANG == "it" else "Could not update /etc/hosts."))
 
 
 def _git_repo_dir():
@@ -1064,11 +1154,35 @@ def _card(title, body_lines, width=None):
     return pad
 
 
-def _card_input(title, body_lines, prompt, width=None):
+SETTINGS_SENTINEL = "__PITTY_SETTINGS__"
+
+
+def _input_with_settings_key(prompt):
+    """input() in cui Ctrl-E restituisce SETTINGS_SENTINEL (via binding readline,
+    ripristinato subito dopo). Dove readline non c'è, funziona come input()."""
+    try:
+        import readline
+    except ImportError:
+        return input(prompt)
+    try:
+        readline.parse_and_bind(r'"\C-e": "\C-a\C-k' + SETTINGS_SENTINEL + r'\C-m"')
+    except Exception:
+        pass
+    try:
+        return input(prompt)
+    finally:
+        try:
+            readline.parse_and_bind(r'"\C-e": end-of-line')
+        except Exception:
+            pass
+
+
+def _card_input(title, body_lines, prompt, width=None, settings_key=False):
     """Card + prompt input() subito sotto, sulla stessa schermata pulita."""
     pad = _card(title, body_lines, width=width)
+    reader = _input_with_settings_key if settings_key else input
     try:
-        return input(f"{pad}{C_HEADER}➜{NC} {prompt}").strip()
+        return reader(f"{pad}{C_HEADER}➜{NC} {prompt}").strip()
     except (EOFError, KeyboardInterrupt):
         return None
 
@@ -1090,40 +1204,122 @@ def _list_vpn_configs():
     return sorted(fn for fn in os.listdir(VPN_DIR) if fn.endswith((".ovpn", ".conf")))
 
 
+VPN_LOG = "/tmp/pitty-vpn.log"
+
+
+def _get_iface_ip(name):
+    try:
+        out = subprocess.run(["ip", "-4", "addr", "show", "dev", name],
+                             capture_output=True, text=True, timeout=3).stdout
+        m = re.search(r"inet (\d+\.\d+\.\d+\.\d+)", out)
+        return m.group(1) if m else ""
+    except Exception:
+        return ""
+
+
 def _connect_vpn(card_title, summary):
     """Picker delle config in PITTY_VPN_DIR (.ovpn = OpenVPN, .conf = WireGuard).
-    Usa solo openvpn / wg-quick direttamente: nessun comando 'vpn' personale."""
+    Tutto in silenzio dentro la card: nessun output di openvpn/wg-quick sul
+    terminale (openvpn scrive su VPN_LOG). Ritorna (ip, riga di stato)."""
+    it = LANG == "it"
     configs = _list_vpn_configs()
     if not configs:
-        return None
-    heading = f"Config VPN in {VPN_DIR}:" if LANG == "it" else f"VPN configs in {VPN_DIR}:"
+        return "", ""
+    heading = f"Config VPN in {VPN_DIR}:" if it else f"VPN configs in {VPN_DIR}:"
     body = summary + ["", f"{BOLD}{heading}{NC}"]
     for idx, fn in enumerate(configs, 1):
         kind = "WireGuard" if fn.endswith(".conf") else "OpenVPN"
         body.append(f"{C_ACCENT}[{idx}]{NC} {C_TITLE}{fn}{NC} {C_DIM}({kind}){NC}")
     body.append("")
-    prompt = (f"Seleziona [1-{len(configs)}] o INVIO per saltare: " if LANG == "it"
+    prompt = (f"Seleziona [1-{len(configs)}] o INVIO per saltare: " if it
               else f"Select [1-{len(configs)}] or ENTER to skip: ")
     choice = _card_input(card_title, body, prompt)
     if not choice or not choice.isdigit() or not (1 <= int(choice) <= len(configs)):
-        return None
+        return "", ""
 
     fn = configs[int(choice) - 1]
     path = os.path.join(VPN_DIR, fn)
-    connecting = ("Connessione a " if LANG == "it" else "Connecting to ") + f"{fn}..."
-    _card(card_title, summary + ["", f"{C_WARN}{connecting}{NC}"])
 
     if not _sudo_ready():
-        return None
-    if fn.endswith(".conf"):
-        subprocess.run(["sudo", "wg-quick", "up", path])
+        return "", f"{C_DANGER}✖{NC} VPN: " + ("sudo non disponibile" if it else "sudo unavailable")
+
+    wireguard = fn.endswith(".conf")
+    connecting = ("Connessione a " if it else "Connecting to ") + f"{fn}..."
+    _card(card_title, summary + ["", f"{C_WARN}{connecting}{NC}"])
+    if wireguard:
+        iface = os.path.splitext(fn)[0]
+        _sudo_run(["wg-quick", "up", path])
+        check = lambda: _get_iface_ip(iface)
     else:
-        subprocess.run(["sudo", "openvpn", "--config", path, "--daemon", "--log", "/tmp/pitty-vpn.log"])
-    time.sleep(3)
-    return _get_tun0_ip()
+        _sudo_run(["openvpn", "--config", path, "--daemon", "--log", VPN_LOG])
+        check = _get_tun0_ip
+
+    ip = ""
+    for _ in range(40):  # fino a ~20 s
+        time.sleep(0.5)
+        ip = check()
+        if ip:
+            break
+    if ip:
+        return ip, f"{C_SUCC}✔{NC} VPN: {fn}"
+    if not wireguard:
+        _sudo_run(["pkill", "-f", f"openvpn --config {path}"])  # niente tentativi in loop in background
+    hint = (f"vedi {VPN_LOG}" if not wireguard else f"prova: sudo wg-quick up {path}") if it else \
+           (f"see {VPN_LOG}" if not wireguard else f"try: sudo wg-quick up {path}")
+    return "", f"{C_DANGER}✖{NC} VPN {fn}: " + ("non connessa, " if it else "not connected, ") + hint
 
 
-def run_setup():
+def _setting_source(key):
+    if os.environ.get(key):
+        return "env"
+    return "config" if _read_config().get(key) else "default"
+
+
+def run_settings(title):
+    """Impostazioni dentro la card (Ctrl-E dal primo passo del setup). Salva in
+    ~/.config/pitty/config (lingua in ~/.config/pitty/lang). Una variabile
+    d'ambiente con lo stesso nome ha comunque la precedenza."""
+    global WORKSPACE_DIR, VPN_DIR
+    it = LANG == "it"
+    flash = ""
+    while True:
+        def tag(key):
+            if _setting_source(key) == "env":
+                return f" {C_WARN}" + ("(variabile d'ambiente, ha la precedenza)" if it else "(environment variable, takes precedence)") + f"{NC}"
+            return ""
+        lang_tag = f" {C_WARN}" + ("(variabile d'ambiente)" if it else "(environment variable)") + f"{NC}" if os.environ.get("PITTY_LANG") else ""
+        body = [
+            f"{BOLD}" + ("Impostazioni" if it else "Settings") + f"{NC}", "",
+            f"{C_ACCENT}[1]{NC} " + f"{('Lingua' if it else 'Language'):<13}" + f": {C_TITLE}{LANG}{NC}{lang_tag}",
+            f"{C_ACCENT}[2]{NC} " + f"{'Workspace':<13}" + f": {C_TITLE}{WORKSPACE_DIR}{NC}{tag('PITTY_WORKSPACE_DIR')}",
+            f"{C_ACCENT}[3]{NC} " + f"{('Cartella VPN' if it else 'VPN folder'):<13}" + f": {C_TITLE}{VPN_DIR}{NC}{tag('PITTY_VPN_DIR')}",
+            "", f"{C_DIM}" + ("Salvate in ~/.config/pitty/config" if it else "Saved in ~/.config/pitty/config") + f"{NC}",
+        ]
+        if flash:
+            body += ["", flash]
+        raw = _card_input(title, body, "Numero da modificare, INVIO per tornare: " if it else "Number to change, ENTER to go back: ")
+        if not raw:
+            return
+        flash = ""
+        if raw == "1":
+            v = _card_input(title, body, "Lingua [it/en]: " if it else "Language [it/en]: ")
+            if v and v.lower() in ("it", "en"):
+                os.makedirs(os.path.dirname(LANG_CONFIG_FILE), exist_ok=True)
+                with open(LANG_CONFIG_FILE, "w", encoding="utf-8") as f:
+                    f.write(v.lower() + "\n")
+                flash = f"{C_SUCC}✔{NC} " + ("Lingua salvata: vale dal prossimo avvio." if it else "Language saved: applies on next launch.")
+        elif raw in ("2", "3"):
+            key = "PITTY_WORKSPACE_DIR" if raw == "2" else "PITTY_VPN_DIR"
+            cur = WORKSPACE_DIR if raw == "2" else VPN_DIR
+            v = _card_input(title, body, (f"Nuovo percorso [{cur}]: " if it else f"New path [{cur}]: "))
+            if v:
+                _save_config(key, v)
+                WORKSPACE_DIR = _setting("PITTY_WORKSPACE_DIR", "~/pentest")
+                VPN_DIR = _setting("PITTY_VPN_DIR", "~/VPNs")
+                flash = f"{C_SUCC}✔{NC} " + ("Salvato." if it else "Saved.")
+
+
+def _run_setup_inner():
     """Equivalente, dentro PiTty (Ctrl-X), del wizard interattivo di 'htb':
     nome target, IP, dominio, /etc/hosts, VPN opzionale, cartelle di lavoro.
     Resta visivamente dentro una card centrata passo per passo invece di
@@ -1131,27 +1327,34 @@ def run_setup():
     os.makedirs(WORKSPACE_DIR, exist_ok=True)
     wizard_title = "PiTty · Setup target"
 
-    existing = sorted(
-        d for d in os.listdir(WORKSPACE_DIR)
-        if os.path.isdir(os.path.join(WORKSPACE_DIR, d)) and not d.startswith(".")
-    )
-
-    body = []
-    if existing:
-        label = "Target attivi:" if LANG == "it" else "Active targets:"
-        body.append(f"{BOLD}{label}{NC}")
-        for idx, name in enumerate(existing, 1):
-            ip_hint = _known_ip_for(name)
-            tag = f" {C_SUCC}({ip_hint}){NC}" if ip_hint else ""
-            body.append(f"{C_ACCENT}[{idx}]{NC} {C_TITLE}{name}{NC}{tag}")
+    while True:
+        existing = sorted(
+            d for d in os.listdir(WORKSPACE_DIR)
+            if os.path.isdir(os.path.join(WORKSPACE_DIR, d)) and not d.startswith(".")
+        )
+        body = []
+        if existing:
+            label = "Target attivi:" if LANG == "it" else "Active targets:"
+            body.append(f"{BOLD}{label}{NC}")
+            for idx, name in enumerate(existing, 1):
+                ip_hint = _known_ip_for(name)
+                tag = f" {C_SUCC}({ip_hint}){NC}" if ip_hint else ""
+                body.append(f"{C_ACCENT}[{idx}]{NC} {C_TITLE}{name}{NC}{tag}")
+            name_prompt = (f"Seleziona [1-{len(existing)}] o scrivi un nuovo nome: " if LANG == "it"
+                           else f"Select [1-{len(existing)}] or type a new name: ")
+        else:
+            body.append("Nessun target attivo." if LANG == "it" else "No active targets yet.")
+            name_prompt = "Nome target: " if LANG == "it" else "Target name: "
         body.append("")
-        name_prompt = (f"Seleziona [1-{len(existing)}] o scrivi un nuovo nome: " if LANG == "it"
-                       else f"Select [1-{len(existing)}] or type a new name: ")
-    else:
-        body.append("Nessun target attivo." if LANG == "it" else "No active targets yet.")
-        name_prompt = "Nome target: " if LANG == "it" else "Target name: "
+        body.append(f"{C_ACCENT}Ctrl-E{NC} {C_DIM}" + ("impostazioni (cartelle, lingua, VPN)" if LANG == "it"
+                                                    else "settings (folders, language, VPN)") + f"{NC}")
 
-    raw = _card_input(wizard_title, body, name_prompt)
+        raw = _card_input(wizard_title, body, name_prompt, settings_key=True)
+        if raw == SETTINGS_SENTINEL:
+            run_settings(wizard_title)
+            os.makedirs(WORKSPACE_DIR, exist_ok=True)
+            continue
+        break
     if raw is None:
         _card_pause(wizard_title, [("Annullato." if LANG == "it" else "Cancelled.")])
         return
@@ -1161,6 +1364,8 @@ def run_setup():
         return
 
     summary = [f"{C_HEADER}➜{NC} TARGET : {C_TITLE}{target}{NC}"]
+    global _SUDO_CTX
+    _SUDO_CTX = (wizard_title, summary)
 
     known_ip = _known_ip_for(target)
     if LANG == "it":
@@ -1188,8 +1393,13 @@ def run_setup():
     summary.append(f"{C_HEADER}➜{NC} DOMAIN : {C_TITLE}{domain}{NC}")
 
     tun0 = _get_tun0_ip()
+    vpn_status = ""
     if not tun0 and _list_vpn_configs():
-        tun0 = _connect_vpn(wizard_title, summary) or ""
+        tun0, vpn_status = _connect_vpn(wizard_title, summary)
+
+    # la password sudo (se serve) si chiede qui, nella card, PRIMA di ridirigere l'output
+    if _hosts_needs_change(ip, domain):
+        _sudo_ready()
 
     # Da qui in poi niente altro input: applichiamo le modifiche e restiamo
     # nella stessa card, aggiungendo lo stato di ogni operazione.
@@ -1212,6 +1422,8 @@ def run_setup():
         summary.append(f"{C_DANGER}✖{NC} TUN0   : {C_DANGER}{off}{NC}")
     summary.append(f"{C_HEADER}➜{NC} PATH   : {C_TITLE}{target_dir}{NC}")
     summary.append("")
+    if vpn_status:
+        summary.append(vpn_status)
     summary.extend(hosts_lines)
     summary.append("")
     scans_label = "Scan nmap consigliati:" if LANG == "it" else "Suggested nmap scans:"
@@ -1225,6 +1437,15 @@ def run_setup():
         input(f"{pad}{C_SUBTLE}{cont}{NC}")
     except (EOFError, KeyboardInterrupt):
         pass
+
+
+def run_setup():
+    global _SUDO_PW, _SUDO_CTX
+    try:
+        _run_setup_inner()
+    finally:
+        _SUDO_PW = None
+        _SUDO_CTX = None
 
 
 def toggle_os_transform():
