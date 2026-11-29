@@ -52,11 +52,8 @@ pitty --update    # pull the latest playbooks and code
 pitty --delete    # uninstall (asks first)
 ```
 
-### `$IP`, `$TARGET`... in your shell
-
-`Ctrl-X` saves `TARGET`, `IP`, `DOMAIN`, `TUN0` and `TARGET_DIR` and the installer adds one line to your
-`~/.bashrc` or `~/.zshrc` so every terminal sees them (even already open ones, at the next prompt).
-If you installed manually, run `pitty --install-shell` once. `pitty --delete` removes the line.
+**Setup variables:** after `Ctrl-X`, `$IP`, `$TARGET`, `$DOMAIN`, `$TUN0` and `$TARGET_DIR` are available in any
+terminal opened after installing (the installer adds one line to your shell rc; if not, run `pitty --install-shell`).
 
 ## What's inside
 
