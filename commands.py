@@ -1528,12 +1528,41 @@ def _run_setup_inner():
 
 
 def run_setup():
+    """Salva lo stato del tty all'inizio e lo ripristina sempre all'uscita (anche con
+    Ctrl-C, SIGTERM o SIGHUP): readline/getpass lo cambiano e, se il processo viene
+    interrotto a metà, il terminale resterebbe senza icrnl/echo ('^M' al posto di Invio)."""
     global _SUDO_PW, _SUDO_CTX
+    import signal
+    saved = None
+    try:
+        import termios
+        if sys.stdin.isatty():
+            saved = termios.tcgetattr(sys.stdin.fileno())
+    except Exception:
+        termios = None
+
+    def _restore(*_):
+        if saved is not None:
+            try:
+                termios.tcsetattr(sys.stdin.fileno(), termios.TCSANOW, saved)
+            except Exception:
+                pass
+
+    def _on_signal(signum, _frame):
+        _restore()
+        sys.exit(128 + signum)
+
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        try:
+            signal.signal(sig, _on_signal)
+        except Exception:
+            pass
     try:
         _run_setup_inner()
     finally:
         _SUDO_PW = None
         _SUDO_CTX = None
+        _restore()
 
 
 def toggle_os_transform():
