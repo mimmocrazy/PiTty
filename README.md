@@ -1,4 +1,5 @@
-# PiTty
+<p align="center"><img src="docs/logo.png" alt="PiTty logo" width="120"></p>
+<h1 align="center">PiTty</h1>
 
 **P**enetration **T**esting + **TTY**: a fuzzy-searchable pentest cheatsheet that lives in your terminal.
 ~470 commands for Linux and Windows/Active Directory, each with a one-line explanation. Type a few
