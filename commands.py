@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 ==============================================================================
-:: PiTty — Pretty TTY Cheatsheet for Pentesters
+:: PiTty: Penetration Testing + TTY cheatsheet for pentesters
 Dual-Pane Interactive Cheatsheet powered by fzf & Markdown Playbooks
 ------------------------------------------------------------------------------
 Architettura:
