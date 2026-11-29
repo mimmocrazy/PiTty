@@ -129,6 +129,9 @@ if ! echo ":$PATH:" | grep -q ":$BIN_DIR:"; then
     echo
 fi
 
+# Variabili $IP/$TARGET nella shell (una riga nel file rc, come nvm/zoxide)
+"$BIN_DIR/$BIN_NAME" --install-shell || true
+
 ok "Installazione completata, lancia: ${C_CYAN}$BIN_NAME${NC}"
 printf "  ${C_DIM}Per aggiornare in futuro: rilancia questo stesso comando di installazione.${NC}\n"
 echo

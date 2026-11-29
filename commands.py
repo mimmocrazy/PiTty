@@ -1107,6 +1107,7 @@ def run_delete():
         print(f"  {C_WARN}➜{NC} " + ("Annullato." if it else "Cancelled."))
         return
 
+    _remove_shell_hook()
     for t in targets:
         try:
             if os.path.islink(t) or os.path.isfile(t):
@@ -1343,6 +1344,7 @@ def run_settings(title):
 ENV_FILE = os.path.expanduser("~/.config/pitty/env")
 
 SHELL_INIT = r'''# PiTty: load TARGET/IP/DOMAIN/TUN0 saved by the Ctrl-X setup into this shell
+export PITTY_SHELL_INIT=1
 _pitty_sync() { [ -f "$HOME/.config/pitty/env" ] && . "$HOME/.config/pitty/env"; }
 if [ -n "$ZSH_VERSION" ]; then
   autoload -Uz add-zsh-hook 2>/dev/null && add-zsh-hook precmd _pitty_sync
@@ -1351,6 +1353,44 @@ elif [ -n "$BASH_VERSION" ]; then
 fi
 _pitty_sync
 '''
+
+
+RC_MARK = "# >>> pitty shell init >>>"
+RC_END = "# <<< pitty shell init <<<"
+
+
+def _rc_files():
+    shell = os.path.basename(os.environ.get("SHELL", ""))
+    name = ".zshrc" if shell == "zsh" else ".bashrc"
+    return [os.path.expanduser("~/" + name)]
+
+
+def install_shell():
+    """Aggiunge (una volta) il gancio al file rc della shell, come fanno nvm/zoxide."""
+    it = LANG == "it"
+    for rc in _rc_files():
+        try:
+            text = open(rc, encoding="utf-8").read() if os.path.exists(rc) else ""
+            if RC_MARK in text:
+                print(f"  {C_SUCC}✔{NC} " + (f"Già presente in {rc}" if it else f"Already in {rc}"))
+                continue
+            with open(rc, "a", encoding="utf-8") as f:
+                f.write(f"\n{RC_MARK}\neval \"$(pitty --shell-init)\"\n{RC_END}\n")
+            print(f"  {C_SUCC}✔{NC} " + (f"Aggiunto a {rc}. Apri un nuovo terminale." if it else f"Added to {rc}. Open a new terminal."))
+        except OSError as e:
+            print(f"  {C_DANGER}✖{NC} {rc}: {e}")
+
+
+def _remove_shell_hook():
+    for rc in _rc_files():
+        try:
+            text = open(rc, encoding="utf-8").read()
+            if RC_MARK not in text:
+                continue
+            a, b = text.index(RC_MARK), text.index(RC_END) + len(RC_END)
+            open(rc, "w", encoding="utf-8").write(text[:a].rstrip("\n") + "\n" + text[b:].lstrip("\n"))
+        except (OSError, ValueError):
+            pass
 
 
 def _write_env_file(target, ip, domain, tun0, target_dir):
@@ -1475,6 +1515,10 @@ def _run_setup_inner():
     summary.append(f"{C_DIM}nmap -sC -sV -Pn --min-rate 5000 -oN scans/initial.nmap {ip}{NC}")
     summary.append(f"{C_DIM}nmap -p- --min-rate 5000 -Pn -oN scans/allports.nmap {ip} &{NC}")
 
+    if not os.environ.get("PITTY_SHELL_INIT"):
+        summary += ["", f"{C_WARN}" + ("Per avere $IP, $TARGET... nel terminale esegui una volta: pitty --install-shell"
+                                      if LANG == "it" else
+                                      "To get $IP, $TARGET... in your shell run once: pitty --install-shell") + f"{NC}"]
     cont = "Premi INVIO per tornare a PiTty..." if LANG == "it" else "Press ENTER to go back to PiTty..."
     pad = _card(wizard_title, summary)
     try:
@@ -1606,6 +1650,9 @@ def main():
         elif arg in ("--rebuild-cache", "--rebuild"):
             build_cache()
             print(f"{C_SUCC}✔{NC} {T('cache_rebuilt', dir=CACHE_DIR)}")
+            return
+        elif arg == "--install-shell":
+            install_shell()
             return
         elif arg == "--shell-init":
             print(SHELL_INIT, end="")

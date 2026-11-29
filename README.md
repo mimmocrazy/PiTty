@@ -54,13 +54,9 @@ pitty --delete    # uninstall (asks first)
 
 ### `$IP`, `$TARGET`... in your shell
 
-A program cannot change its parent shell's variables, so `Ctrl-X` saves `TARGET`, `IP`, `DOMAIN`,
-`TUN0` and `TARGET_DIR` to `~/.config/pitty/env`. Add this once to `~/.bashrc` or `~/.zshrc` and
-they appear in every shell, even ones already open (refreshed at each prompt):
-
-```bash
-eval "$(pitty --shell-init)"
-```
+`Ctrl-X` saves `TARGET`, `IP`, `DOMAIN`, `TUN0` and `TARGET_DIR` and the installer adds one line to your
+`~/.bashrc` or `~/.zshrc` so every terminal sees them (even already open ones, at the next prompt).
+If you installed manually, run `pitty --install-shell` once. `pitty --delete` removes the line.
 
 ## What's inside
 
