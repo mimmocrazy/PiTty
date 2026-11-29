@@ -4,7 +4,7 @@ Penetration Testing + TTY: a fast, fuzzy-searchable command reference for penetr
 built on [`fzf`](https://github.com/junegunn/fzf) over two Markdown playbooks (Linux and
 Windows/Active Directory).
 
-<!-- TODO: add a real terminal screenshot or asciinema recording here, e.g. docs/screenshot.png -->
+![PiTty showing a Linux privilege escalation entry with its command and explanation](docs/screenshot.png)
 
 ## Table of contents
 
