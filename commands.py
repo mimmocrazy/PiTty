@@ -1345,7 +1345,18 @@ ENV_FILE = os.path.expanduser("~/.config/pitty/env")
 
 SHELL_INIT = r'''# PiTty: load TARGET/IP/DOMAIN/TUN0 saved by the Ctrl-X setup into this shell
 export PITTY_SHELL_INIT=1
-_pitty_sync() { [ -f "$HOME/.config/pitty/env" ] && . "$HOME/.config/pitty/env"; }
+# Reload the saved env only when the file actually changed: this keeps live
+# propagation across terminals (Ctrl-X setup/clear rewrites it) without wiping
+# a variable (e.g. IP) the user exported by hand on every single prompt.
+_pitty_sync() {
+  local f="$HOME/.config/pitty/env" m
+  [ -f "$f" ] || return
+  m=$(stat -c %Y "$f" 2>/dev/null)
+  [ -z "$m" ] && { . "$f"; return; }          # stat unavailable: classic behaviour
+  [ "$m" = "$_PITTY_ENV_MTIME" ] && return     # unchanged: leave variables alone
+  _PITTY_ENV_MTIME=$m
+  . "$f"
+}
 if [ -n "$ZSH_VERSION" ]; then
   autoload -Uz add-zsh-hook 2>/dev/null && add-zsh-hook precmd _pitty_sync
 elif [ -n "$BASH_VERSION" ]; then
