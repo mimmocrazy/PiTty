@@ -779,6 +779,21 @@ netsh interface portproxy add v4tov4 listenport=8080 listenaddress=0.0.0.0 conne
 netsh interface portproxy show all
 ```
 
+### 9.4 SSH Port Forwarding (if the target has an SSH server)
+```bash
+# --- Local Port Forwarding (remote port brought to local Kali) ---
+#> Requires OpenSSH Server running on the target (an optional Windows feature, common on modern Servers) or WSL: brings one of its internal ports to you with no chisel
+ssh -L 8080:127.0.0.1:8080 $USER@$IP -N -f
+
+# --- Dynamic SOCKS Proxy (full SOCKS tunnel over SSH) ---
+#> A single SSH tunnel becomes a SOCKS proxy into the whole network reachable from the target: zero extra tools on the target
+ssh -D 1080 $USER@$IP -N -f                             # Use it with proxychains!
+
+# --- Remote Port Forwarding (Kali port exposed on the Target) ---
+#> Expose one of your services (e.g. a listener) on the target: useful when the target has to reach you
+ssh -R 4444:127.0.0.1:4444 attacker@$TUN0 -N -f
+```
+
 ---
 
 ## 10. Flags, Persistence & Reporting
