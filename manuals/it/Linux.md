@@ -227,6 +227,10 @@ mysql -h $IP -u root --password="" -e "SHOW DATABASES;"
 # Query ricognizione universale schema di tabelle e colonne
 #> Mappa tutte le tabelle/colonne di ogni database applicativo in una sola query: individua subito dove cercare credenziali
 mysql -h $IP -u $USER -p$PASS -e "SELECT table_schema, table_name, column_name FROM information_schema.columns WHERE table_schema NOT IN ('information_schema','mysql','performance_schema','sys');"
+
+# Se il client mysql non è installato sulla tua macchina: one-liner Python3 con pymysql
+#> pymysql è spesso già presente (dipendenza comune di app web Python): niente bisogno di apt install mysql-client
+python3 -c "import pymysql,sys; c=pymysql.connect(host='$IP',user='root',password=''); cur=c.cursor(); cur.execute('SHOW DATABASES;'); [print(r) for r in cur.fetchall()]"
 ```
 
 ---
