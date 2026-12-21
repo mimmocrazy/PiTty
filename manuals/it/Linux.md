@@ -233,6 +233,29 @@ mysql -h $IP -u $USER -p$PASS -e "SELECT table_schema, table_name, column_name F
 python3 -c "import pymysql,sys; c=pymysql.connect(host='$IP',user='root',password=''); cur=c.cursor(); cur.execute('SHOW DATABASES;'); [print(r) for r in cur.fetchall()]"
 ```
 
+```bash
+# --- MySQL / MariaDB: Enumerazione Manuale (dentro il prompt mysql>) ---
+# 1. Lista tutti i database visibili dall'utente connesso:
+#> Primo comando sempre: ti mostra quali database esistono e dove andare a cercare
+SHOW DATABASES;
+
+# 2. Seleziona il database di interesse (es. quello dell'applicazione web):
+#> Entri "dentro" il database scelto: da qui in poi le query puntano alle sue tabelle
+USE nome_database;
+
+# 3. Lista tutte le tabelle del database selezionato:
+#> Mappa le tabelle presenti: cerca nomi tipo users, accounts, credentials, config
+SHOW TABLES;
+
+# 4. Dump completo di una tabella specifica (es. utenti/credenziali):
+#> Estrai tutte le righe: qui trovi tipicamente hash di password, username, API key
+SELECT * FROM nome_tabella;
+
+# 5. Controlla i privilegi dell'utente corrente (FILE/SUPER possono portare a RCE):
+#> Se hai FILE puoi leggere/scrivere file sul filesystem (es. webshell in /var/www); SUPER apre ad abusi più ampi
+SHOW GRANTS FOR CURRENT_USER;
+```
+
 ---
 
 ## 3. Web Recon, Content Discovery & Foothold
