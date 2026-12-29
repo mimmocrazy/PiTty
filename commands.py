@@ -1509,7 +1509,7 @@ def _run_setup_inner():
     shown_default_dir = "~" + default_target_dir[len(home):] if default_target_dir.startswith(home + os.sep) else default_target_dir
     dir_prompt = (f"Cartella del target [{shown_default_dir}]: " if LANG == "it"
                   else f"Target folder [{shown_default_dir}]: ")
-    raw_dir = _card_input(wizard_title, summary, dir_prompt)
+    raw_dir = _card_input(wizard_title, summary, dir_prompt, width=9999)  # full terminal width: piu' spazio prima che l'input digitato vada a capo
     if raw_dir is None:
         _card_pause(wizard_title, summary + [("Annullato." if LANG == "it" else "Cancelled.")])
         return
