@@ -1494,6 +1494,15 @@ def _run_setup_inner():
     domain = raw_dom or default_domain
     summary.append(f"{C_HEADER}➜{NC} DOMAIN : {C_TITLE}{domain}{NC}")
 
+    default_target_dir = os.path.join(WORKSPACE_DIR, target)
+    dir_prompt = (f"Cartella del target [{default_target_dir}]: " if LANG == "it"
+                  else f"Target folder [{default_target_dir}]: ")
+    raw_dir = _card_input(wizard_title, summary, dir_prompt)
+    if raw_dir is None:
+        _card_pause(wizard_title, summary + [("Annullato." if LANG == "it" else "Cancelled.")])
+        return
+    target_dir = os.path.expanduser(raw_dir) if raw_dir else default_target_dir
+
     tun0 = _get_tun0_ip()
     vpn_status = ""
     if not tun0 and _list_vpn_configs():
@@ -1513,7 +1522,6 @@ def _run_setup_inner():
         _hosts_upsert(ip, domain)
     hosts_lines = [l for l in buf.getvalue().splitlines() if l.strip()]
 
-    target_dir = os.path.join(WORKSPACE_DIR, target)
     for sub in ("scans", "files", "exploits"):
         os.makedirs(os.path.join(target_dir, sub), exist_ok=True)
 
