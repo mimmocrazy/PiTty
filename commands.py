@@ -1145,15 +1145,18 @@ def _fit(text, width):
     return "".join(out)
 
 
-def _card(title, body_lines, width=None):
+def _card(title, body_lines, width=None, min_width=0):
     """Pulisce lo schermo e disegna una card centrata (stesso stile delle box
     dell'anteprima), cosi' ogni passo del wizard sembra una finestra dentro
     PiTty invece di un prompt che scorre nel terminale nudo. Ritorna il
     padding sinistro da riusare per allineare un eventuale prompt input()
-    subito sotto la card."""
+    subito sotto la card. `min_width` fa allargare la card perche' combaci
+    con un prompt che verra' stampato sotto (altrimenti il prompt, piu'
+    largo della card, sborda fuori dal bordo)."""
     cols = _term_cols()
     max_w = max(30, cols - 4)
     needed = max((vlen(f"  {l}") + 2 for l in body_lines), default=0)
+    needed = max(needed, min_width)
     w = min(width or max(min(76, max(40, cols - 8)), needed), max_w)  # si allarga se serve, mai oltre lo schermo
     pad = " " * max(0, (cols - w - 2) // 2)
     bar = _fg(HTB_GREEN)
@@ -1200,11 +1203,18 @@ def _input_with_settings_key(prompt):
 
 
 def _card_input(title, body_lines, prompt, width=None, settings_key=False):
-    """Card + prompt input() subito sotto, sulla stessa schermata pulita."""
-    pad = _card(title, body_lines, width=width)
+    """Card + prompt input() subito sotto, sulla stessa schermata pulita.
+    La card si allarga per combaciare col prompt (es. un default-path lungo)
+    e, se anche cosi' non basta per lo schermo, il prompt viene troncato con
+    l'ellissi invece di sforare/wrappare fuori dalla card."""
+    cols = _term_cols()
+    min_width = vlen(f"➜ {prompt}") + 2
+    pad = _card(title, body_lines, width=width, min_width=min_width)
+    avail = max(10, cols - vlen(pad) - 3)
+    shown_prompt = _fit(prompt, avail)
     reader = _input_with_settings_key if settings_key else input
     try:
-        return reader(f"{pad}{C_HEADER}➜{NC} {prompt}").strip()
+        return reader(f"{pad}{C_HEADER}➜{NC} {shown_prompt}").strip()
     except (EOFError, KeyboardInterrupt):
         return None
 
@@ -1495,8 +1505,10 @@ def _run_setup_inner():
     summary.append(f"{C_HEADER}➜{NC} DOMAIN : {C_TITLE}{domain}{NC}")
 
     default_target_dir = os.path.join(WORKSPACE_DIR, target)
-    dir_prompt = (f"Cartella del target [{default_target_dir}]: " if LANG == "it"
-                  else f"Target folder [{default_target_dir}]: ")
+    home = os.path.expanduser("~")
+    shown_default_dir = "~" + default_target_dir[len(home):] if default_target_dir.startswith(home + os.sep) else default_target_dir
+    dir_prompt = (f"Cartella del target [{shown_default_dir}]: " if LANG == "it"
+                  else f"Target folder [{shown_default_dir}]: ")
     raw_dir = _card_input(wizard_title, summary, dir_prompt)
     if raw_dir is None:
         _card_pause(wizard_title, summary + [("Annullato." if LANG == "it" else "Cancelled.")])
