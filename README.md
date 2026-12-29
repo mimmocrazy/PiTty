@@ -47,14 +47,16 @@ Highlighted `$VAR` = export it first (`$IP`, `$DOMAIN`, `$USER`, `$PASS`, `$TUN0
 Highlighted `<placeholder>` = fill it in by hand.
 
 ```bash
-pitty --stats     # entry count, and offers to update when a new version exists
-pitty --update    # pull the latest playbooks and code
-pitty --clear     # unset $IP, $TARGET... in all terminals
-pitty --delete    # uninstall (asks first)
+pitty setup       # target setup wizard in your current shell, then launches pitty
+pitty stats       # entry count, and offers to update when a new version exists
+pitty update      # pull the latest playbooks and code
+pitty clear       # unset $IP, $TARGET... in all terminals
+pitty delete      # uninstall (asks first)
 ```
 
-**Setup variables:** after `Ctrl-X`, `$IP`, `$TARGET`, `$DOMAIN`, `$TUN0` and `$TARGET_DIR` are available in any
-terminal opened after installing (the installer adds one line to your shell rc; if not, run `pitty --install-shell`).
+**Setup variables:** `pitty setup` (or `Ctrl-X` from inside pitty) asks for the target's name, IP, domain, folder
+and VPN, then `$IP`, `$TARGET`, `$DOMAIN`, `$TUN0` and `$TARGET_DIR` are available in any terminal opened after
+installing (the installer adds one line to your shell rc; if not, run `pitty install-shell`).
 
 ## What's inside
 
