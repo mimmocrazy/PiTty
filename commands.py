@@ -1397,6 +1397,12 @@ def _run_setup_inner():
         print("Annullato." if it else "Cancelled.")
         return False
     target_dir = os.path.expanduser(raw_dir) if raw_dir else default_target_dir
+    try:
+        for sub in ("scans", "files", "exploits"):
+            os.makedirs(os.path.join(target_dir, sub), exist_ok=True)
+    except OSError as e:
+        print(f"{C_DANGER}✖{NC} " + (f"Cartella non valida: {e}" if it else f"Invalid folder: {e}"))
+        return False
 
     tun0 = _get_tun0_ip()
     vpn_status = ""
@@ -1408,9 +1414,6 @@ def _run_setup_inner():
 
     print(f"\n{C_WARN}" + ("Applico le modifiche..." if it else "Applying changes...") + f"{NC}")
     _hosts_upsert(ip, domain)
-
-    for sub in ("scans", "files", "exploits"):
-        os.makedirs(os.path.join(target_dir, sub), exist_ok=True)
 
     _write_env_file(target, ip, domain, tun0, target_dir)
 
@@ -1585,8 +1588,8 @@ def main():
             run_setup()
             return
         elif arg == "setup":  # invocato a mano dalla shell: poi apre pitty normale
-            run_setup()
-            run_interactive()
+            if run_setup():  # solo se il setup è stato completato (non annullato)
+                run_interactive()
             return
         elif arg in ("--rebuild-cache", "--rebuild", "rebuild-cache", "rebuild"):
             build_cache()
