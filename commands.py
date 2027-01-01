@@ -209,6 +209,7 @@ _STRINGS = {
         "cache_rebuilt": "Cache rigenerata in {dir}",
         "entries_word": "voci",
         "setup": "setup",
+        "opts_label": "Opzioni",
         "copy_failed": "Nessun appunti disponibile: installa wl-clipboard o xclip. Comando salvato in {path}",
     },
     "en": {
@@ -223,6 +224,7 @@ _STRINGS = {
         "cache_rebuilt": "Cache rebuilt in {dir}",
         "entries_word": "entries",
         "setup": "setup",
+        "opts_label": "Options",
         "copy_failed": "No clipboard available: install wl-clipboard or xclip. Command saved to {path}",
     },
 }
@@ -315,25 +317,37 @@ def split_code_block(code_text, base_title, base_desc, category):
       `# Azione`   -> titolo/azione della voce (come prima)
       `#> Spiega`  -> DIDASCALIA dedicata (campo Nota): cosa fa / a cosa serve /
                       cosa guardare. Non entra nel titolo. (anche `#:`)
+      `#- -x : …`  -> una OPZIONE/flag del comando e la sua spiegazione (campo
+                      Opzioni). Una riga per flag. Non entra nel titolo/Nota.
     """
     lines = code_text.splitlines()
-    chunks = []  # (comment, caption, code)
+    chunks = []  # (comment, caption, opts, code)
     current_comment = ""
     current_caption = ""
+    current_opts = []
     current_code = []
 
     def flush():
-        nonlocal current_comment, current_caption, current_code
+        nonlocal current_comment, current_caption, current_opts, current_code
         if current_code:
-            chunks.append((current_comment, current_caption, "\n".join(current_code).strip()))
+            chunks.append((current_comment, current_caption, list(current_opts),
+                           "\n".join(current_code).strip()))
         current_comment = ""
         current_caption = ""
+        current_opts = []
         current_code = []
 
     for line in lines:
         stripped = line.strip()
         if not stripped:
             flush()
+            continue
+
+        # Opzione/flag dedicata (#- flag : spiegazione)
+        if stripped.startswith("#-"):
+            opt = stripped[2:].strip()
+            if opt:
+                current_opts.append(opt)
             continue
 
         # Didascalia dedicata (#> ... oppure #: ...)
@@ -359,17 +373,17 @@ def split_code_block(code_text, base_title, base_desc, category):
     results = []
     if len(chunks) <= 1:
         if chunks:
-            comment, caption, cd = chunks[0]
+            comment, caption, opts, cd = chunks[0]
         else:
-            comment, caption, cd = "", "", code_text.strip()
+            comment, caption, opts, cd = "", "", [], code_text.strip()
         cm = comment if comment else base_desc
         t = base_title
         if base_title.lower().strip() == category.lower().strip() and cm:
             t = cm
         desc = caption if caption else (cm or base_desc)
-        results.append({"title": t, "desc": desc, "code": cd})
+        results.append({"title": t, "desc": desc, "code": cd, "opts": opts})
     else:
-        for comment, caption, code in chunks:
+        for comment, caption, opts, code in chunks:
             if not code:
                 continue
             sub_title = base_title
@@ -397,7 +411,7 @@ def split_code_block(code_text, base_title, base_desc, category):
             if caption:
                 desc_text = caption
 
-            results.append({"title": sub_title, "desc": desc_text, "code": code})
+            results.append({"title": sub_title, "desc": desc_text, "code": code, "opts": opts})
     return results
 
 
@@ -486,7 +500,8 @@ def parse_manual(filepath, os_name):
                     entries.append({
                         "os": os_name, "category": category,
                         "title": item["title"], "desc": item["desc"],
-                        "code": item["code"], "line": start_line, "file": filepath,
+                        "code": item["code"], "opts": item.get("opts", []),
+                        "line": start_line, "file": filepath,
                     })
         i += 1
 
@@ -605,6 +620,35 @@ def _render_preview_text(e, cols=92):
             first = False
     out.append("")
 
+    # --- Opzioni (una riga per flag: "flag : spiegazione", da '#-' nel manuale) ---
+    opts = e.get("opts") or []
+    if opts:
+        out.append(f"  {C_ACCENT}🧩 {T('opts_label')}{NC}")
+        # colonna flag allineata alla flag piu' lunga (max 22), spiegazione a destra
+        parsed = []
+        for o in opts:
+            if " : " in o:
+                flag, expl = o.split(" : ", 1)
+            elif ":" in o and o.index(":") < 24:
+                flag, expl = o.split(":", 1)
+            else:
+                flag, expl = o, ""
+            parsed.append((flag.strip(), expl.strip()))
+        fw = min(max((vlen(f) for f, _ in parsed), default=0), 22)
+        indent = 4 + fw + 2                       # rientro delle righe di continuazione
+        expl_width = max(12, total - indent - 2)
+        for flag, expl in parsed:
+            gap = " " * max(2, fw - vlen(flag) + 2)
+            head = f"    {HL_VAR}{flag}{NC}{gap}"
+            if not expl:
+                out.append(f"    {HL_VAR}{flag}{NC}")
+                continue
+            wrapped = _wrap_cmd(expl, expl_width) or [expl]
+            out.append(f"{head}{C_SUBTLE}{wrapped[0]}{NC}")
+            for cont in wrapped[1:]:
+                out.append(f"{' ' * indent}{C_SUBTLE}{cont}{NC}")
+        out.append("")
+
     # --- Legenda fill-in (solo se ci sono variabili/placeholder) ---
     has_var = bool(re.search(r"\$\{?[A-Za-z_]", code))
     has_place = bool(re.search(r"<[^<>\s][^<>]*>", code))
@@ -687,7 +731,7 @@ def build_cache():
             list_lines.append(_render_list_line(e))
             meta = {
                 "os": e["os"], "category": e["category"], "title": e["title"],
-                "desc": e.get("desc", ""), "code": e["code"],
+                "desc": e.get("desc", ""), "code": e["code"], "opts": e.get("opts", []),
                 "file": os.path.basename(e["file"]), "line": e["line"],
             }
             with open(os.path.join(META_DIR, e["id"] + ".json"), "w", encoding="utf-8") as f:

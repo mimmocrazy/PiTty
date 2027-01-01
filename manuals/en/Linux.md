@@ -90,18 +90,38 @@ Run the scan sequence to map the whole attack surface without wasting time. All 
 ### 1.1 All-in-One TCP Pipeline (65,535-Port Discovery + Targeted Deep Scan)
 Scans all 65,535 ports at maximum speed, precisely extracts the **open** ports, and immediately launches the targeted deep scan (`-sC -sV`):
 ```bash
+#- command nmap : ignore any nmap alias and use the real binary
+#- -p- : scan all 65,535 TCP ports (not just the top 1000)
+#- --min-rate 5000 : send at least 5000 packets/sec (fast; tune to the network)
+#- -Pn : skip host discovery, treat the host as up (useful if it ignores ping)
+#- awk -F'/' '/open/' : extract only the port numbers marked 'open'
+#- paste -sd, - : join the found ports into one comma-separated list
+#- -sC : run the 'default' NSE script category (safe enumeration)
+#- -sV : detect service name and version on each open port
+#- -p$ports : targeted deep scan of only the open ports found in step 1
+#- -oN scans/targeted.nmap : save the output in normal format to the given file
 ports=$(command nmap -p- --min-rate 5000 -Pn $IP | awk -F'/' '/^[0-9].*open/{print $1}' | paste -sd, -) && [ -n "$ports" ] && nmap -sC -sV -p$ports -Pn -oN scans/targeted.nmap $IP
 ```
 
 ### 1.2 Quick TCP Scan (Top 1000 Ports)
 Optional quick scan on the most common ports for an immediate first look:
 ```bash
+#- -sC : run the default NSE scripts (safe, informative enumeration)
+#- -sV : detect service name and version on each open port
+#- -Pn : skip host discovery, treat the host as up
+#- --min-rate 5000 : at least 5000 packets/sec to speed up the scan
+#- -oN scans/initial.nmap : save the output in normal format to the given file
 nmap -sC -sV -Pn --min-rate 5000 -oN scans/initial.nmap $IP
 ```
 
 ### 1.3 Targeted UDP Scan (Top 20 Critical Ports)
 Fast, interactive UDP scan on key services (SNMP, DNS, TFTP, NTP):
 ```bash
+#- sudo : the UDP scan (raw sockets) needs root privileges
+#- -sU : run the UDP scan (services like DNS, SNMP, TFTP, NTP)
+#- --top-ports 20 : limit to the 20 most common UDP ports (UDP scanning is slow)
+#- -Pn : skip host discovery, treat the host as up
+#- -oN scans/udp.nmap : save the output in normal format to the given file
 sudo nmap -sU --top-ports 20 -Pn -oN scans/udp.nmap $IP
 ```
 

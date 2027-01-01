@@ -90,18 +90,38 @@ Esegui la sequenza di scansione per mappare l'intera superficie di attacco senza
 ### 1.1 Pipeline TCP All-in-One (Discovery 65.535 Porte + Deep Scan Mirato)
 Scansiona tutte le 65.535 porte a velocità massima, estrae con precisione le porte **aperte** e lancia subito il deep scan mirato (`-sC -sV`):
 ```bash
+#- command nmap : ignora eventuali alias di nmap e usa il binario reale
+#- -p- : scansiona tutte le 65.535 porte TCP (non solo le top 1000)
+#- --min-rate 5000 : invia almeno 5000 pacchetti/sec (veloce; alzalo/abbassalo secondo la rete)
+#- -Pn : salta l'host discovery, tratta l'host come attivo (utile se non risponde al ping)
+#- awk -F'/' '/open/' : estrae solo i numeri di porta risultati 'open'
+#- paste -sd, - : unisce le porte trovate in un'unica lista separata da virgole
+#- -sC : esegue gli script NSE della categoria 'default' (enumerazione sicura)
+#- -sV : rileva nome e versione dei servizi su ogni porta aperta
+#- -p$ports : deep scan mirato solo sulle porte aperte trovate al passo 1
+#- -oN scans/targeted.nmap : salva l'output in formato normale nel file indicato
 ports=$(command nmap -p- --min-rate 5000 -Pn $IP | awk -F'/' '/^[0-9].*open/{print $1}' | paste -sd, -) && [ -n "$ports" ] && nmap -sC -sV -p$ports -Pn -oN scans/targeted.nmap $IP
 ```
 
 ### 1.2 Scan TCP Rapido (Top 1000 Porte)
 Scansione rapida opzionale sulle porte più comuni per un primo riscontro immediato:
 ```bash
+#- -sC : esegue gli script NSE di default (enumerazione sicura e informativa)
+#- -sV : rileva nome e versione dei servizi su ogni porta aperta
+#- -Pn : salta l'host discovery, tratta l'host come attivo
+#- --min-rate 5000 : almeno 5000 pacchetti/sec per velocizzare la scansione
+#- -oN scans/initial.nmap : salva l'output in formato normale nel file indicato
 nmap -sC -sV -Pn --min-rate 5000 -oN scans/initial.nmap $IP
 ```
 
 ### 1.3 Scan UDP Mirato (Top 20 Porte Critiche)
 Scansione UDP veloce e interattiva sui servizi chiave (SNMP, DNS, TFTP, NTP):
 ```bash
+#- sudo : lo scan UDP (raw socket) richiede privilegi di root
+#- -sU : esegue la scansione UDP (servizi come DNS, SNMP, TFTP, NTP)
+#- --top-ports 20 : limita alle 20 porte UDP più comuni (lo scan UDP è lento)
+#- -Pn : salta l'host discovery, tratta l'host come attivo
+#- -oN scans/udp.nmap : salva l'output in formato normale nel file indicato
 sudo nmap -sU --top-ports 20 -Pn -oN scans/udp.nmap $IP
 ```
 
