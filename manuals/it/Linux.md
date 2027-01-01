@@ -341,14 +341,25 @@ I certificati SSL spesso rivelano sottodomini o virtual host interni (`staging.t
 ```bash
 # 1. Fingerprint rapido tecnologie web
 #> Identifica CMS, framework e versioni in un colpo solo: orienta subito la ricerca di exploit mirati
+#- whatweb : identifica le tecnologie web di un sito
+#- -a 3 : livello di aggressività 3 (scansione approfondita, non solo la home)
+#- | tee scans/whatweb.txt : mostra a schermo E salva l'output nel file
 whatweb -a 3 https://$DOMAIN | tee scans/whatweb.txt
 
 # 2. Header HTTP e Server Banner
 #> Gli header rivelano spesso la versione esatta del server/framework, utile per cercare CVE puntuali
+#- curl : client HTTP a riga di comando
+#- -s : modalità silenziosa (niente barra di progresso)
+#- -I : richiede solo gli header HTTP (metodo HEAD)
+#- -k : accetta certificati TLS non validi/self-signed
 curl -sI -k https://$DOMAIN
 
 # 3. Estrazione SAN (Subject Alternative Names) e CN dal certificato SSL
 #> Il certificato elenca spesso vhost/sottodomini interni (staging, mail, api) non altrimenti visibili
+#- openssl s_client -connect $IP:443 : apre una connessione TLS verso host:porta
+#- -servername $DOMAIN : invia l'SNI (necessario per i certificati basati su vhost)
+#- openssl x509 -noout -text : decodifica il certificato in formato leggibile
+#- grep -A 2 "Subject Alternative Name" : mostra la riga dei SAN e le 2 successive
 openssl s_client -connect $IP:443 -servername $DOMAIN </dev/null 2>/dev/null | openssl x509 -noout -text | grep -A 2 "Subject Alternative Name"
 
 # 4. Regex Scraping per Email, Sottodomini ed Endpoint API da bundle JS / HTML
@@ -361,16 +372,36 @@ curl -sk https://$DOMAIN/ | grep -oP '(?<=\\@)[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}' | s
 ```bash
 # --- FEROXBUSTER (Scelta Primaria - Veloce, Ricorsivo, Auto-Redirect) ---
 #> Scova cartelle e file nascosti ricorsivamente; -x prova estensioni comuni (.bak/.env spesso nascondono segreti)
+#- -u http://$DOMAIN : URL di base da cui partire
+#- --redirects : segue i redirect HTTP (30x) invece di fermarsi
+#- -w <wordlist> : lista di parole (path candidati) da provare
+#- -x php,html,txt,json,js,bak,env : prova anche queste estensioni per ogni parola
+#- -k : ignora errori di certificato TLS
+#- -t 50 : 50 thread concorrenti (velocità)
+#- --depth 2 : profondità massima di ricorsione nelle cartelle trovate
+#- -o scans/ferox_dirs.txt : salva i risultati nel file
 feroxbuster -u http://$DOMAIN --redirects \
   -w /usr/share/seclists/Discovery/Web-Content/raft-medium-words.txt \
   -x php,html,txt,json,js,bak,env -k -t 50 --depth 2 -o scans/ferox_dirs.txt
 
+#- -u http://$DOMAIN:8443 : come sopra ma su un'altra porta web (8443)
+#- -w api-endpoints.txt : wordlist specifica per endpoint API
+#- -x .../-k/-t/--depth/-o : stessi flag del comando feroxbuster precedente
 feroxbuster -u http://$DOMAIN:8443 --redirects \
   -w /usr/share/seclists/Discovery/Web-Content/api/api-endpoints.txt \
   -x php,html,txt,json,js,bak,env -k -t 50 --depth 2 -o scans/ferox_dirs.txt
 
 # --- GOBUSTER (Alternativa Classica) ---
 #> Stesso obiettivo di feroxbuster: usalo come seconda opinione se un server blocca o rallenta l'altro tool
+#- dir : modalità directory/file brute-forcing
+#- -u http://$DOMAIN : URL di base
+#- -k : ignora errori di certificato TLS
+#- -r : segue i redirect HTTP
+#- -w <wordlist> : lista di path candidati
+#- -x php,html,txt,json,js,bak,env : estensioni da provare per ogni parola
+#- -b 404 : considera 'negativo' lo status 404 (blacklist); mostra gli altri
+#- -t 40 : 40 thread concorrenti
+#- -o scans/gobuster_dirs.txt : salva i risultati nel file
 gobuster dir -u http://$DOMAIN -k -r \
   -w /usr/share/seclists/Discovery/Web-Content/raft-medium-words.txt \
   -x php,html,txt,json,js,bak,env -b 404 -t 40 -o scans/gobuster_dirs.txt
@@ -381,22 +412,38 @@ Fondamentale su HackTheBox: un'applicazione web complessa si trova quasi sempre 
 ```bash
 # 1. Fuzzing VHost rapido (Top 5.000) con autocalibrazione (-ac)
 #> Su HTB l'app vera si trova spesso su un vhost nascosto (dev./staging.): -ac filtra le risposte false positive identiche
+#- ffuf : fuzzer web veloce; FUZZ è il segnaposto sostituito da ogni parola
+#- -u http://$DOMAIN : URL bersaglio (l'Host header cambia, non l'URL)
+#- -H "Host: FUZZ.$DOMAIN" : inietta la parola nell'header Host (fuzzing vhost)
+#- -w <wordlist> : lista di sottodomini candidati
+#- -k : ignora errori di certificato TLS
+#- -ac : autocalibrazione, filtra automaticamente le risposte 'rumore' ripetute
+#- -c : output colorato
+#- -o scans/vhosts.json : salva i risultati in JSON
 ffuf -u http://$DOMAIN -H "Host: FUZZ.$DOMAIN" \
   -w /usr/share/seclists/Discovery/DNS/subdomains-top1million-110000.txt \
   -k -ac -c -o scans/vhosts.json
 
 # 2. Visualizza i risultati salvati nel file JSON
 #> Estrae dal JSON solo status e dimensione: individua subito il vhost con risposta diversa dal default
+#- jq : processore di JSON a riga di comando
+#- -r : output raw (stringhe senza virgolette)
+#- '.results[] | ...' : per ogni risultato stampa status, nome vhost e dimensione
 jq -r '.results[] | "[\(.status)] \(.input.FUZZ).'$DOMAIN' (Size: \(.length))"' scans/vhosts.json 2>/dev/null
 
 # 3. Fuzzing VHost approfondito (Top 20.000 / 110.000) se il rapido non trova nulla
 #> Se la wordlist corta non trova nulla, allarga la ricerca prima di arrenderti
+#- -u https://$DOMAIN : come il fuzzing rapido ma in HTTPS
+#- -w subdomains-top1million-20000.txt : wordlist più ampia (20k sottodomini)
+#- -H/-k/-ac/-c/-o : stessi flag del fuzzing vhost rapido
 ffuf -u https://$DOMAIN -H "Host: FUZZ.$DOMAIN" \
   -w /usr/share/seclists/Discovery/DNS/subdomains-top1million-20000.txt \
   -k -ac -c -o scans/vhosts_deep.json
 
 # 4. Se trovi un VHost (es. dev.target.htb), aggiungilo subito a /etc/hosts:
 #> Il vhost va risolto localmente prima di poterlo visitare dal browser o colpire con altri tool
+#- echo "$IP dev.$DOMAIN ..." : riga 'IP nomi' da aggiungere a /etc/hosts
+#- | sudo tee -a /etc/hosts : scrive in append (-a) nel file di sistema via sudo
 echo "$IP dev.$DOMAIN api.$DOMAIN staging.$DOMAIN" | sudo tee -a /etc/hosts
 ```
 

@@ -341,14 +341,25 @@ SSL certificates often reveal internal subdomains or virtual hosts (`staging.tar
 ```bash
 # 1. Quick technology fingerprint
 #> Identifies CMS, framework and versions in one shot: immediately steers the search for targeted exploits
+#- whatweb : identifies a site's web technologies
+#- -a 3 : aggression level 3 (deep scan, not just the homepage)
+#- | tee scans/whatweb.txt : prints to screen AND saves the output to the file
 whatweb -a 3 https://$DOMAIN | tee scans/whatweb.txt
 
 # 2. HTTP headers and server banner
 #> Headers often reveal the exact server/framework version, useful for looking up specific CVEs
+#- curl : command-line HTTP client
+#- -s : silent mode (no progress bar)
+#- -I : fetch the HTTP headers only (HEAD method)
+#- -k : accept invalid/self-signed TLS certificates
 curl -sI -k https://$DOMAIN
 
 # 3. Extract SAN (Subject Alternative Names) and CN from the SSL certificate
 #> The certificate often lists internal vhosts/subdomains (staging, mail, api) not otherwise visible
+#- openssl s_client -connect $IP:443 : opens a TLS connection to host:port
+#- -servername $DOMAIN : sends the SNI (needed for vhost-based certificates)
+#- openssl x509 -noout -text : decodes the certificate into readable form
+#- grep -A 2 "Subject Alternative Name" : shows the SAN line and the 2 after it
 openssl s_client -connect $IP:443 -servername $DOMAIN </dev/null 2>/dev/null | openssl x509 -noout -text | grep -A 2 "Subject Alternative Name"
 
 # 4. Regex scraping for emails, subdomains and API endpoints from JS / HTML bundles
@@ -361,16 +372,36 @@ curl -sk https://$DOMAIN/ | grep -oP '(?<=\\@)[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}' | s
 ```bash
 # --- FEROXBUSTER (Primary Choice, Fast, Recursive, Auto-Redirect) ---
 #> Recursively finds hidden folders and files; -x tries common extensions (.bak/.env often hide secrets)
+#- -u http://$DOMAIN : base URL to start from
+#- --redirects : follows HTTP redirects (30x) instead of stopping
+#- -w <wordlist> : word list (candidate paths) to try
+#- -x php,html,txt,json,js,bak,env : also try these extensions for each word
+#- -k : ignore TLS certificate errors
+#- -t 50 : 50 concurrent threads (speed)
+#- --depth 2 : max recursion depth into found folders
+#- -o scans/ferox_dirs.txt : save results to the file
 feroxbuster -u http://$DOMAIN --redirects \
   -w /usr/share/seclists/Discovery/Web-Content/raft-medium-words.txt \
   -x php,html,txt,json,js,bak,env -k -t 50 --depth 2 -o scans/ferox_dirs.txt
 
+#- -u http://$DOMAIN:8443 : same as above but on another web port (8443)
+#- -w api-endpoints.txt : wordlist specific to API endpoints
+#- -x .../-k/-t/--depth/-o : same flags as the previous feroxbuster command
 feroxbuster -u http://$DOMAIN:8443 --redirects \
   -w /usr/share/seclists/Discovery/Web-Content/api/api-endpoints.txt \
   -x php,html,txt,json,js,bak,env -k -t 50 --depth 2 -o scans/ferox_dirs.txt
 
 # --- GOBUSTER (Classic Alternative) ---
 #> Same goal as feroxbuster: use it as a second opinion if a server blocks or throttles the other tool
+#- dir : directory/file brute-forcing mode
+#- -u http://$DOMAIN : base URL
+#- -k : ignore TLS certificate errors
+#- -r : follow HTTP redirects
+#- -w <wordlist> : list of candidate paths
+#- -x php,html,txt,json,js,bak,env : extensions to try for each word
+#- -b 404 : treat status 404 as 'negative' (blacklist); show the others
+#- -t 40 : 40 concurrent threads
+#- -o scans/gobuster_dirs.txt : save results to the file
 gobuster dir -u http://$DOMAIN -k -r \
   -w /usr/share/seclists/Discovery/Web-Content/raft-medium-words.txt \
   -x php,html,txt,json,js,bak,env -b 404 -t 40 -o scans/gobuster_dirs.txt
@@ -381,22 +412,38 @@ Essential on HackTheBox: a complex web application is almost always found on a h
 ```bash
 # 1. Quick VHost fuzzing (Top 5,000) with autocalibration (-ac)
 #> On HTB the real app is often on a hidden vhost (dev./staging.): -ac filters out identical false-positive responses
+#- ffuf : fast web fuzzer; FUZZ is the placeholder replaced by each word
+#- -u http://$DOMAIN : target URL (the Host header changes, not the URL)
+#- -H "Host: FUZZ.$DOMAIN" : injects the word into the Host header (vhost fuzzing)
+#- -w <wordlist> : list of candidate subdomains
+#- -k : ignore TLS certificate errors
+#- -ac : autocalibration, auto-filters repeated 'noise' responses
+#- -c : colored output
+#- -o scans/vhosts.json : save the results as JSON
 ffuf -u http://$DOMAIN -H "Host: FUZZ.$DOMAIN" \
   -w /usr/share/seclists/Discovery/DNS/subdomains-top1million-110000.txt \
   -k -ac -c -o scans/vhosts.json
 
 # 2. View the results saved in the JSON file
 #> Extracts just status and size from the JSON: spot at a glance the vhost whose response differs from default
+#- jq : command-line JSON processor
+#- -r : raw output (strings without quotes)
+#- '.results[] | ...' : for each result print status, vhost name and size
 jq -r '.results[] | "[\(.status)] \(.input.FUZZ).'$DOMAIN' (Size: \(.length))"' scans/vhosts.json 2>/dev/null
 
 # 3. Deep VHost fuzzing (Top 20,000 / 110,000) if the quick one finds nothing
 #> If the short wordlist finds nothing, widen the search before giving up
+#- -u https://$DOMAIN : like the quick fuzzing but over HTTPS
+#- -w subdomains-top1million-20000.txt : larger wordlist (20k subdomains)
+#- -H/-k/-ac/-c/-o : same flags as the quick vhost fuzzing
 ffuf -u https://$DOMAIN -H "Host: FUZZ.$DOMAIN" \
   -w /usr/share/seclists/Discovery/DNS/subdomains-top1million-20000.txt \
   -k -ac -c -o scans/vhosts_deep.json
 
 # 4. If you find a VHost (e.g. dev.target.htb), add it to /etc/hosts right away:
 #> The vhost must be resolved locally before you can visit it in the browser or hit it with other tools
+#- echo "$IP dev.$DOMAIN ..." : the 'IP names' line to add to /etc/hosts
+#- | sudo tee -a /etc/hosts : appends (-a) to the system file via sudo
 echo "$IP dev.$DOMAIN api.$DOMAIN staging.$DOMAIN" | sudo tee -a /etc/hosts
 ```
 
